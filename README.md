@@ -116,7 +116,7 @@ position_tilt = (angle_y -  37.54) /  52.37
 - 预置点如果是在手机 App 里存的，网页列表看不到（id 1–8 仍可跳转）
 - **没有鉴权**，默认给本机/可信局域网用；要上公网等 v0.4（HTTPS + 登录）
 - 只适配 TL-IPC48AW-PLUS（固件 1.0.4 Build 260923）；其它型号的 API 未验证
-- Windows 免安装包还没在真 Windows 机器上验收（待办见 ROADMAP）
+- Windows 免安装包已在 Windows 11 真机验收通过（记录见 `docs/windows.md` E 节；公用网络下局域网访问需手动放行 TCP 8765）
 
 ## 路线图
 

@@ -93,8 +93,8 @@ Windows 上：
 3. 浏览器自动打开 `http://127.0.0.1:8765/`；启动窗口里也会打印局域网地址
 4. 首次启动 Windows 防火墙会弹窗 → 勾「专用网络」→ 允许访问
 
-- 包里已放当前摄像头（`192.168.1.63` / `admin`）的 `config.json`，换摄像头改它即可
-- 只想本机看，不想暴露给局域网：把 `config.json` 里 `"host"` 改回 `"127.0.0.1"`
+- 公开包里**不含 `config.json`**：首次使用先把 `config.example.json` 复制成 `config.json`，填好 `ip` / `user` / `password`（账号 `admin`，密码是设备密码）；如果拿到的是作者带配置的私有包，则包里已带 `config.json`，直接改它即可
+- 只想本机看，不想暴露给局域网：把 `config.json` 里 `"host"` 改回 `"127.0.0.1"`（默认就是 `127.0.0.1`）
 - 目录里的 `python\` 是 Python 3.12 embeddable（含 `vcruntime140.dll`），`Lib\site-packages` 是 pip 装好的 av / pillow / requests / cryptography
 - 不改系统、不写注册表：整个文件夹删掉即卸载
 
@@ -106,3 +106,37 @@ Windows 上：
 - 用法：把 `ipc48aw-live.exe` 放任意目录，旁边放一份 `config.json`（把 `config.example.json` 复制改名并填好），双击。
 - 说明：PyInstaller onefile 每次启动先解压到临时目录，首启多 1–2 秒；`web/` 已打进 exe，`config.json` / `presets.json` 必须跟 exe 放在同一目录。
 - 为什么不在 Linux 上直接生成 exe：PyInstaller 不支持交叉编译，Wine 方案不稳；所以 exe 交给 Windows runner/本机 PyInstaller 出。Linux 侧能做的是上面那个“自带 Python 的 zip 整合包”。
+
+---
+
+## E. 真机验收记录（2026-12-27，Windows 11 家庭中文版 build 26300）
+
+对象：Release 附件 `ipc48aw-live-win64.zip`（54.6 MB，v0.1 构建，内置 Python 3.12.10 + av/Pillow/requests/cryptography），解压到 `C:\ipc48aw-live`（无中文/空格路径），从 `D:\workspace\ipc48aw-live\config.json` 复制一份带密码的 `config.json` 后，**双击 `start.bat`** 验收。
+
+| 验收项 | 结果 |
+|---|---|
+| 内置依赖导入：`av 19.1.0 / Pillow 13.0.0 / requests 2.34.2 / cryptography 51.0.1` | 通过 |
+| `start.bat`：控制台中文正常（`chcp 65001` 生效）；约 1.5 s 后自动用默认浏览器（本机 Edge）打开 `http://127.0.0.1:8765/` | 通过 |
+| 子码流直播：640×360、14–15 fps；右侧读数（分辨率 / 帧率 / 输出码率 / 帧龄 / 状态 / 云台角度 / 初始化位置）均有值 | 通过 |
+| 云台圆盘按住右拖：`angle_x` 171.0° → 194.3°（`moving:true`）；松手后停（`moving:false`，停后有约 3° 惯性） | 通过 |
+| 云台复位：回到 171.0° / -0.1°（= `init_position` 170.956 / -0.063） | 通过 |
+| 预置点：保存当前位置 → 列表出现「1 · 位置1」→ 左移到 153.9° →「去这里」回到 171.0° → 删除后列表清空 | 通过 |
+| 拍 4K 原图：新标签页打开，JPEG 3840×2160（约 1.7 MB） | 通过 |
+| 切主码流预览：1600×900 MJPEG（本机 7–12 fps，暖机后约 12 fps），切回子码流正常 | 通过 |
+| `host: 0.0.0.0` 启动：控制台打印局域网地址 `http://<本机IP>:8765/`；本机用该局域网 IP 访问页面/API 正常 | 通过 |
+
+**结论与注意**
+
+- 代码无需修改：`server.py`、`web/index.html` 与仓库 `main` 一致，Windows 11 真机上未发现功能缺陷（zip 里的 README/ROADMAP/HANDOFF 比仓库 `main` 旧一版文档，不影响运行）。
+- **防火墙坑（Windows 11）**：本机 WLAN 的网络类别是「公用」，入站默认阻止。首次启动若把防火墙弹窗直接关掉/拒绝，Windows 会给 `python\python.exe` 生成两条「公用」入站**阻止**规则（TCP/UDP 各一条），同一局域网的其他设备会被挡住；此时需以管理员身份放行 TCP 8765：
+  ```powershell
+  # 删掉弹窗被忽略后自动生成的阻止规则（按程序路径匹配）
+  Get-NetFirewallApplicationFilter | Where-Object { $_.Program -eq 'C:\ipc48aw-live\python\python.exe' } |
+    Get-NetFirewallRule | Where-Object { $_.Action -eq 'Block' } | Remove-NetFirewallRule
+  # 放行 8765（仅限本整合包的 python.exe）
+  New-NetFirewallRule -DisplayName "ipc48aw-live" -Direction Inbound -Protocol TCP -LocalPort 8765 `
+    -Program "C:\ipc48aw-live\python\python.exe" -Action Allow -Profile Any
+  ```
+- 跨设备访问（手机/另一台电脑开 `http://<这台 Windows 的 IP>:8765/`）：**未实测**。本机实测已有「公用」入站**阻止**规则，其他设备会被挡；需管理员权限执行上面的放行命令（本次验收会话非管理员，UAC 提权未通过，未能写入防火墙规则），再用第二台设备确认能看能控。
+
+> AI生成

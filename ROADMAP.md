@@ -48,7 +48,7 @@
 - [x] 用 Chromium 的 Windows UA 回归页面（字体回退 Consolas / 微软雅黑，`request_queue_size=64`，局域网 IP 直连）
 - [x] `dist/ipc48aw-live-win64.zip` 免安装整合包：内置 Python 3.12 embeddable + 依赖（av/pillow/requests/cryptography）+ `start.bat`（约 55 MB）
 - [x] `.github/workflows/build-windows.yml`：在 windows-latest runner 用 PyInstaller 出单文件 `ipc48aw-live.exe`（workflow_dispatch / tag 触发）
-- [ ] 在真实 Windows 机器上验收免安装包（双击 start.bat → 出画面 → 云台能转 → 防火墙放行）
+- [x] 在真实 Windows 机器上验收免安装包（2026-12-27，Windows 11：双击 `start.bat` → 中文正常 → 自动开浏览器 → 640×360 直播 / 云台 / 预置点 / 4K 抓帧 / 主码流预览全部通过；记录见 `docs/windows.md` E 节。防火墙放行需管理员手动执行，公用网络下跨设备访问未实测）
 
 ## v0.3 WebRTC 直通（重点计划，尚未实现）
 
