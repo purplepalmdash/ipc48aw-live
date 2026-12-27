@@ -22,9 +22,13 @@
 
 ## 快速开始
 
+> 仓库：<https://github.com/purplepalmdash/ipc48aw-live>（Gitee 镜像稍后）
+> Windows 免安装包直达：<https://github.com/purplepalmdash/ipc48aw-live/releases/download/v0.1/ipc48aw-live-win64.zip>（公开版，不含 `config.json`）
+
 ### 1. 源码运行（Linux / macOS / 已装 Python 的 Windows）
 
 ```bash
+git clone https://github.com/purplepalmdash/ipc48aw-live.git && cd ipc48aw-live
 python3 -m pip install av pillow requests cryptography
 cp config.example.json config.json     # 填 ip / user / password
 python3 server.py                      # → 浏览器打开 http://127.0.0.1:8765/
