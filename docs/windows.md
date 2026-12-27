@@ -1,0 +1,108 @@
+# Windows 使用指南
+
+分两种角色：**Windows 当客户端（推荐，零安装）** 和 **Windows 当服务端（可选，把 server.py 跑在 Windows 上）**。
+
+---
+
+## A. Windows 当客户端：什么都不用装
+
+服务端（Linux 主机）已监听局域网：`config.json` 里 `"host": "0.0.0.0"`，启动时会打印
+
+```
+局域网访问: http://10.171.172.223:8765/  （Windows 等机器直接用浏览器打开）
+```
+
+Windows 上：
+
+1. 打开 **Edge / Chrome / Firefox**（Win10/11 自带 Edge 就行；不要用 IE11）
+2. 地址栏输入 `http://10.171.172.223:8765/`（换成你服务端的实际 IP）
+3. 直接用：
+   - 画面自动出来；右侧是云台圆盘、云台转速、云台复位、预置点、抓帧
+   - 圆盘上按住方向拖动 = 转，松手停；中间白键 = 停；双击画面全屏；键盘 `← ↑ ↓ →` 也行
+   - 「拍 4K 原图」会在新标签页打开 3840×2160 的 JPEG
+
+### 防火墙 / 网络
+
+- Windows 作为客户端：**出站默认放行，不需要动 Windows 防火墙**。
+- 服务端那台 Linux：本次实测 iptables 默认策略 ACCEPT，不需要额外放行；若你机器开了 ufw/firewalld，需要放行 `tcp 8765`。
+- Windows 与服务端不在一个网段时，要先保证路由可达（在 Windows 上 `ping 服务端IP` 能通）。
+- 多个 Windows 同时看没问题：服务端共用一条 RTSP 连接，每个浏览器各收一份 MJPEG（约 4.4 Mbps）。
+
+### 排错清单
+
+| 现象 | 检查 |
+|---|---|
+| 打不开网页 | 服务端 `ss -ltn \| grep 8765` 应是 `0.0.0.0:8765`；Windows 上 `ping 服务端IP` |
+| 页面开了但画面一直“连接中” | 服务端进程还在吗；`curl http://服务端IP:8765/api/status` 看 `sources.sub.state` 是不是 live |
+| 云台按钮没反应 | 云台走摄像头 HTTP API（80 端口），确认服务端到 `192.168.1.63:80` 可达 |
+| 字体/图标不对 | 页面字体已回退 Consolas + 微软雅黑；若是 IE 内核请换 Edge/Chrome |
+
+### 想让 Windows 上用起来更“像应用”
+
+- Edge / Chrome 地址栏右侧 → “将此站点作为应用安装”，或桌面快捷方式：
+  `msedge --app=http://10.171.172.223:8765/`
+- 全屏用 `F11`，或者双击画面。
+
+### 浏览器兼容性
+
+页面用了 pointer events、fetch、CSS aspect-ratio：需要 **Chromium 88+ / Firefox 89+ / Safari 15+**。Win10/11 的 Edge（Chromium）全版本都没问题，Win7 的 IE11 不行。
+
+---
+
+## B. Windows 当服务端（可选）
+
+想把 `server.py` 跑在某台 Windows 机器上（而不是 Linux）也可以，代码是纯 Python，没用到 Linux 专有特性。
+
+1. 装 **Python 3.12+**（python.org 安装包，记得勾 **Add python.exe to PATH**）
+2. 拉代码后在项目目录执行：
+   ```powershell
+   py -3 -m pip install av pillow requests cryptography
+   ```
+   （`PyAV` 有官方 Windows wheel，自带 ffmpeg 库；不需要编译）
+3. 把 `config.json` 放好（摄像头 IP/账号/密码、`port`、`host: "0.0.0.0"`、`init_position`）
+4. 启动：
+   ```powershell
+   set PYTHONUTF8=1
+   python server.py
+   ```
+   首次启动 Windows Defender 防火墙会弹窗，勾选 **专用网络 → 允许访问**；
+   或者手工放行：
+   ```powershell
+   netsh advfirewall firewall add rule name="ipc48aw-live" dir=in action=allow protocol=TCP localport=8765
+   ```
+5. 本机浏览器 `http://127.0.0.1:8765/`；局域网其它机器 `http://<这台Windows的IP>:8765/`
+
+**开机自启（替代 systemd）**：任务计划程序 → 创建基本任务 → 触发器“用户登录时” → 操作“启动程序”：程序 `python.exe`（或 `py.exe`），参数 `server.py`，起始于项目目录。
+
+**注意**
+- 代码里 `sys.path.insert(0, BASE/.temp/pylibs)` 在 Windows 上无害：目录不存在就直接从 site-packages 导入。
+- `presets.json` 会写在项目目录里，请确保该目录可写。
+- Windows 自己做服务端时同样建议不要把这个端口裸露到公网（公网请走 v0.4 的 HTTPS + 登录方案）。
+
+> AI生成
+
+
+---
+
+## C. Windows 免安装整合包（不会配环境时首选）
+
+`dist/ipc48aw-live-win64.zip`（约 55 MB）里已经自带 Python 3.12 运行环境和全部依赖，**不用装 Python**：
+
+1. 解压到任意目录
+2. 双击 `start.bat`
+3. 浏览器自动打开 `http://127.0.0.1:8765/`；启动窗口里也会打印局域网地址
+4. 首次启动 Windows 防火墙会弹窗 → 勾「专用网络」→ 允许访问
+
+- 包里已放当前摄像头（`192.168.1.63` / `admin`）的 `config.json`，换摄像头改它即可
+- 只想本机看，不想暴露给局域网：把 `config.json` 里 `"host"` 改回 `"127.0.0.1"`
+- 目录里的 `python\` 是 Python 3.12 embeddable（含 `vcruntime140.dll`），`Lib\site-packages` 是 pip 装好的 av / pillow / requests / cryptography
+- 不改系统、不写注册表：整个文件夹删掉即卸载
+
+## D. 单文件 exe（可选）
+
+最省事的是上面的整合包；想要“一个 exe”也可以：
+
+- 仓库里 `.github/workflows/build-windows.yml` 会在 GitHub 的 `windows-latest` runner 上用 PyInstaller 构建 `ipc48aw-live.exe`（`workflow_dispatch` 手动触发，或推 `v*` tag），从 Actions 的 Artifact 下载。
+- 用法：把 `ipc48aw-live.exe` 放任意目录，旁边放一份 `config.json`（把 `config.example.json` 复制改名并填好），双击。
+- 说明：PyInstaller onefile 每次启动先解压到临时目录，首启多 1–2 秒；`web/` 已打进 exe，`config.json` / `presets.json` 必须跟 exe 放在同一目录。
+- 为什么不在 Linux 上直接生成 exe：PyInstaller 不支持交叉编译，Wine 方案不稳；所以 exe 交给 Windows runner/本机 PyInstaller 出。Linux 侧能做的是上面那个“自带 Python 的 zip 整合包”。

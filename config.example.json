@@ -1,0 +1,13 @@
+{
+  "ip": "192.168.1.63",
+  "user": "admin",
+  "password": "",
+  "port": 8765,
+  "host": "127.0.0.1",
+  "init_position": {
+    "angle_x": 170.956,
+    "angle_y": -0.063,
+    "position_pan": -0.0005,
+    "position_tilt": -0.715
+  }
+}

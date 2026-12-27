@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""TL-IPC48AW 直播台 demo：把摄像头 RTSP 码流转成浏览器可直接看的 MJPEG。
+
+用法:
+    python3 server.py                 # 然后浏览器打开 http://127.0.0.1:8765/
+    python3 server.py --host 0.0.0.0  # 允许局域网里其他设备访问（无鉴权，谨慎）
+
+依赖: PyAV 装在 .temp/pylibs（pip3 install --target .temp/pylibs av），Pillow 系统自带。
+密码在 config.json 里，不要提交到仓库。
+"""
+import argparse
+import base64
+import io
+import json
+import os
+import socket
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+import requests
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+# 运行时目录：
+#   - 源码运行：BASE = server.py 所在目录，web/ 也在旁边
+#   - PyInstaller 打包后：BASE = exe 旁边（config.json / presets.json 跟 exe 走），web/ 在 _MEIPASS 里
+if getattr(sys, "frozen", False):
+    BASE = os.path.dirname(sys.executable)
+    RES_DIR = getattr(sys, "_MEIPASS", BASE)
+else:
+    BASE = os.path.dirname(os.path.abspath(__file__))
+    RES_DIR = BASE
+
+PYLIBS = os.path.join(BASE, ".temp", "pylibs")
+if os.path.isdir(PYLIBS) and PYLIBS not in sys.path:
+    sys.path.insert(0, PYLIBS)
+
+try:
+    import av
+    from PIL import Image
+except ImportError as exc:  # pragma: no cover
+    sys.exit("缺少依赖 %s —— 先跑: pip3 install --target .temp/pylibs av pillow" % exc.name)
+
+try:
+    with open(os.path.join(BASE, "config.json"), encoding="utf-8") as _f:
+        CFG = json.load(_f)
+except FileNotFoundError:
+    sys.exit("找不到 %s —— 把 config.example.json 复制成 config.json，填好摄像头 IP / 账号 / 密码"
+             % os.path.join(BASE, "config.json"))
+WEB_DIR = os.path.join(RES_DIR, "web")
+BOUNDARY = "tlframeboundary"
+
+
+def rtsp_url(path):
+    """密码里的特殊字符（比如 @）必须转义，否则会被当成 URL 分隔符。"""
+    return "rtsp://%s:%s@%s:554%s" % (
+        quote(CFG["user"], safe=""),
+        quote(CFG["password"], safe=""),
+        CFG["ip"],
+        path,
+    )
+
+
+def _short(exc):
+    return ("%s: %s" % (type(exc).__name__, exc))[:200]
+
+
+class Source:
+    """一路 RTSP 码流的后台抓帧线程：只保留最新一帧 JPEG，多个浏览器共享同一条 RTSP 连接。"""
+
+    def __init__(self, key, label, path, max_width=None, quality=82,
+                 autostop=False, idle_timeout=20.0):
+        self.key = key
+        self.label = label
+        self.path = path
+        self.url = rtsp_url(path)
+        self.max_width = max_width
+        self.quality = quality
+        self.autostop = autostop
+        self.idle_timeout = idle_timeout
+
+        self.cond = threading.Condition()
+        self.jpeg = None
+        self.seq = 0
+        self.ts = 0.0
+        self.width = 0
+        self.height = 0
+        self.fps = 0.0
+        self.kbps = 0
+
+        self.state = "idle"          # idle / starting / live / reconnect
+        self.error = ""
+        self.last_client = 0.0
+        self._thread = None
+        self._lock = threading.Lock()
+
+    # ---- 生命周期 ------------------------------------------------------
+    def ensure_started(self):
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._thread = threading.Thread(target=self._run, name="rtsp-" + self.key,
+                                            daemon=True)
+            self._thread.start()
+
+    def touch(self):
+        self.last_client = time.time()
+
+    def _set_state(self, state, error=""):
+        self.state = state
+        self.error = error
+        with self.cond:
+            self.cond.notify_all()
+
+    def latest_jpeg(self, wait=5.0):
+        deadline = time.time() + wait
+        with self.cond:
+            while self.jpeg is None and time.time() < deadline:
+                self.cond.wait(0.5)
+            return self.jpeg, self.ts
+
+    # ---- 抓帧循环 ------------------------------------------------------
+    def _run(self):
+        while True:
+            try:
+                self._set_state("starting")
+                container = av.open(
+                    self.url,
+                    options={"rtsp_transport": "tcp", "stimeout": "5000000"},
+                    timeout=8,
+                )
+            except Exception as exc:
+                self._set_state("reconnect", _short(exc))
+                time.sleep(2.0)
+                continue
+
+            frames = 0
+            nbytes = 0
+            t_meas = time.time()
+            try:
+                self._set_state("live")
+                for frame in container.decode(video=0):
+                    img = frame.to_image()
+                    if self.max_width and img.width > self.max_width:
+                        h = round(img.height * self.max_width / img.width)
+                        img = img.resize((self.max_width, h), Image.BILINEAR)
+                    buf = io.BytesIO()
+                    img.save(buf, "JPEG", quality=self.quality)
+                    data = buf.getvalue()
+
+                    now = time.time()
+                    frames += 1
+                    nbytes += len(data)
+                    if now - t_meas >= 1.0:
+                        self.fps = round(frames / (now - t_meas), 1)
+                        self.kbps = round(nbytes * 8 / (now - t_meas) / 1000)
+                        frames = 0
+                        nbytes = 0
+                        t_meas = now
+
+                    with self.cond:
+                        self.jpeg = data
+                        self.seq += 1
+                        self.ts = now
+                        self.width, self.height = img.size
+                        self.cond.notify_all()
+
+                    if self.autostop and now - self.last_client > self.idle_timeout:
+                        self._set_state("idle")
+                        container.close()
+                        return
+            except Exception as exc:
+                self._set_state("reconnect", _short(exc))
+            try:
+                container.close()
+            except Exception:
+                pass
+            time.sleep(1.5)
+
+
+def grab_full_frame(path):
+    """另开一条连接，抓一帧原始分辨率（4K）JPEG。"""
+    container = av.open(
+        rtsp_url(path),
+        options={"rtsp_transport": "tcp", "stimeout": "5000000"},
+        timeout=8,
+    )
+    try:
+        for frame in container.decode(video=0):
+            buf = io.BytesIO()
+            frame.to_image().save(buf, "JPEG", quality=90)
+            return buf.getvalue()
+    finally:
+        container.close()
+    raise RuntimeError("没有拿到帧")
+
+
+# ---------------------------------------------------------------------------
+# 云台控制：走摄像头自己的本地 HTTP API（stok 会话），RTSP 里没有云台通道。
+# 登录口令要在网页端 orgAuthPwd 混淆后的串后面拼 ":nonce" 再做 RSA-1024 加密。
+# ---------------------------------------------------------------------------
+
+def _tp_encode(password):
+    """和摄像头网页端 orgAuthPwd 一样的口令混淆（逐字节 XOR 后查表）。"""
+    a = "RDpbLfCPsJZ7fiv"
+    c = ("yLwVl0zKqws7LgKPRQ84Mdt708T1qQ3Ha7xv3H7NyU84p21BriUWBU43odz3iP4rBL3cD02KZciXTysVXiV8ng"
+         "g6vL48rPJyAUw0HurW20xqxv9aYb4M9wK1Ae0wlro510qXeU07kV57fQMc8L6aLgMLwygtc0F10a0Dg70TOoouyFH"
+         "dysuRMO51yY5ZlOZZLEal1h0t9YQW0Ko7oBwmCAHoic4HYbUyVeU3sfQ1xtXcPcf1aT303wAQhv66qzW ")
+    out = []
+    for p in range(max(len(a), len(password))):
+        left = ord(a[p]) if p < len(a) else 187
+        right = ord(password[p]) if p < len(password) else 187
+        out.append(c[(left ^ right) % len(c)])
+    return "".join(out)
+
+
+def _rsa_pubkey_from_der(der):
+    """摄像头下发的公钥是 1024 位 RSA 的 SPKI(DER)，这里直接取模数和指数。"""
+    i = der.find(b"\x02\x81\x80")
+    n = int.from_bytes(der[i + 3:i + 3 + 128], "big")
+    return rsa.RSAPublicNumbers(65537, n).public_key()
+
+
+class CameraAPI:
+    """摄像头本地 HTTP API：登录拿 stok，然后发 ptz 指令 / 查云台角度。"""
+
+    def __init__(self, ip, user, password):
+        self.base = "http://%s" % ip
+        self.user = user
+        self.password = password
+        self.stok = None
+        self.moving = False
+        self.moving_at = 0.0
+        self._lock = threading.Lock()
+        self._st_cache = None
+        self._st_cache_at = 0.0
+        init = CFG.get("init_position") or {}
+        self.init_pan = float(init.get("position_pan", 0.0))
+        self.init_tilt = float(init.get("position_tilt", 0.0))
+
+    # ---- 登录 ---------------------------------------------------------
+    def _login(self):
+        r = requests.post(self.base + "/", timeout=5, json={
+            "method": "get", "user_management": {"name": ["get_encrypt_info"]}})
+        d = r.json()["data"]
+        pub = _rsa_pubkey_from_der(base64.b64decode(unquote(d["key"])))
+        plain = (_tp_encode(self.password) + ":" + d["nonce"]).encode()
+        pw = quote(base64.b64encode(pub.encrypt(plain, padding.PKCS1v15())).decode(), safe="")
+        r = requests.post(self.base + "/", timeout=5, json={
+            "method": "do",
+            "login": {"username": self.user, "password": pw, "encrypt_type": "2"}})
+        j = r.json()
+        if "stok" not in j:
+            raise RuntimeError("登录摄像头失败: %s" % j)
+        self.stok = j["stok"]
+        return self.stok
+
+    def call(self, body):
+        with self._lock:
+            if not self.stok:
+                self._login()
+            for attempt in (0, 1):
+                url = self.base + "/stok=" + quote(self.stok, safe="") + "/ds"
+                r = requests.post(url, timeout=6, json=body)
+                if r.status_code == 401 and attempt == 0:  # 会话过期：重登一次
+                    self._login()
+                    continue
+                return r.json()
+
+    # ---- 云台 ---------------------------------------------------------
+    def move(self, vx, vy):
+        """按速度连续转：vx 正 = 向右，vy 正 = 向上，取值 -1..1。"""
+        return self.call({"method": "do", "ptz": {"continuous_move": {
+            "velocity_pan": "%.2f" % vx, "velocity_tilt": "%.2f" % vy}}})
+
+    def stop(self):
+        return self.call({"method": "do", "ptz": {"stop": "null"}})
+
+    def abs_move(self, pan, tilt, zoom=0.0):
+        """绝对位置：pan/tilt 都是 -1..1 的归一化坐标；注意 (0,0) 并不是初始化位置。"""
+        return self.call({"method": "do", "ptz": {"absolute_move": {
+            "position_pan": "%.4f" % pan, "position_tilt": "%.4f" % tilt,
+            "position_zoom": "%.4f" % zoom}}})
+
+    def reset(self):
+        """云台复位：回到 config.json 里的 init_position（实际读到的初始化位置标定出的坐标）。"""
+        return self.abs_move(self.init_pan, self.init_tilt)
+
+    def save_preset(self, pid, name):
+        return self.call({"method": "do", "preset": {"set_preset": {
+            "name": name, "save_ptz": "1", "id": str(pid)}}})
+
+    def goto_preset(self, pid):
+        return self.call({"method": "do", "preset": {"goto_preset": {"id": str(pid)}}})
+
+    def clear_preset(self, pid):
+        return self.call({"method": "do", "preset": {"clear_preset": {"id": str(pid)}}})
+
+    def ptz_status(self, ttl=0.5):  # 角度/速度，稍微缓存一下，免得每个浏览器每秒都打一次
+        now = time.time()
+        if self._st_cache is not None and now - self._st_cache_at < ttl:
+            return self._st_cache
+        j = self.call({"method": "get", "ptz": {"name": ["status"]}})
+        st = (j.get("ptz") or {}).get("status")
+        if st:
+            self._st_cache = st
+            self._st_cache_at = now
+        return st
+
+
+CAM = CameraAPI(CFG["ip"], CFG["user"], CFG["password"])
+
+# 预置点：摄像头没找到列举接口，名称自己记在本地 presets.json（清空/删除时一起维护）
+PRESET_FILE = os.path.join(BASE, "presets.json")
+PRESET_MAX = 8
+
+
+def load_presets():
+    try:
+        with open(PRESET_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def save_presets(d):
+    with open(PRESET_FILE, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1, sort_keys=True)
+
+
+
+def ptz_watchdog():
+    """按住方向时浏览器每 0.3 秒续一次 move；1.2 秒没续就自动停，防止指针丢了云台一直转。"""
+    while True:
+        time.sleep(0.2)
+        if CAM.moving and time.time() - CAM.moving_at > 1.2:
+            CAM.moving = False
+            try:
+                CAM.stop()
+            except Exception:
+                pass
+
+
+class LiveServer(ThreadingHTTPServer):
+    """默认 backlog 只有 5，浏览器会并行开好几条连接（MJPEG + 轮询），局域网多人时容易拒绝连接，调大。"""
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
+
+
+SOURCES = {
+    "sub": Source("sub", "子码流", "/stream2", quality=78),
+    "main": Source("main", "主码流", "/stream1", max_width=1600, quality=70,
+                   autostop=True, idle_timeout=20.0),
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+    server_version = "ipc48aw-livestream-demo"
+
+    def log_message(self, fmt, *args):  # 关掉逐请求日志，保持终端安静
+        pass
+
+    # ---- 小工具 --------------------------------------------------------
+    def _send_bytes(self, code, ctype, body, extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _json(self, obj):
+        self._send_bytes(200, "application/json; charset=utf-8",
+                         json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+
+    # ---- 路由 ----------------------------------------------------------
+    def do_GET(self):
+        url = urlparse(self.path)
+        qs = parse_qs(url.query)
+        src_key = (qs.get("src") or ["sub"])[0]
+        src = SOURCES.get(src_key)
+
+        if url.path in ("/", "/index.html"):
+            with open(os.path.join(WEB_DIR, "index.html"), "rb") as f:
+                self._send_bytes(200, "text/html; charset=utf-8", f.read())
+        elif url.path == "/stream.mjpeg" and src:
+            self._stream_mjpeg(src)
+        elif url.path == "/snapshot.jpg" and src:
+            self._snapshot(src)
+        elif url.path == "/api/status":
+            self._status()
+        elif url.path == "/api/presets":
+            pres = load_presets()
+            self._json({"presets": [{"id": int(k), "name": v.get("name", "")}
+                                      for k, v in sorted(pres.items(), key=lambda kv: int(kv[0]))]})
+        else:
+            self._send_bytes(404, "text/plain; charset=utf-8", b"not found\n")
+
+    def do_POST(self):
+        url = urlparse(self.path)
+        if url.path == "/api/ptz":
+            self._ptz()
+        else:
+            self._send_bytes(404, "text/plain; charset=utf-8", b"not found\n")
+
+    # ---- 云台指令 -------------------------------------------------------
+    def _ptz(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            req = json.loads(self.rfile.read(n) or b"{}")
+        except Exception:
+            return self._json({"ok": False, "error": "bad json"})
+        cmd = req.get("cmd")
+        try:
+            if cmd == "move":
+                x = max(-1.0, min(1.0, float(req.get("x") or 0)))
+                y = max(-1.0, min(1.0, float(req.get("y") or 0)))
+                if x == 0 and y == 0:
+                    res = CAM.stop()
+                    CAM.moving = False
+                else:
+                    res = CAM.move(x, y)
+                    CAM.moving = True
+                    CAM.moving_at = time.time()
+            elif cmd == "stop":
+                res = CAM.stop()
+                CAM.moving = False
+            elif cmd == "reset":
+                CAM.moving = False
+                res = CAM.reset()
+            elif cmd == "preset_save":
+                pres = load_presets()
+                used = {int(k) for k in pres}
+                pid = next((i for i in range(1, PRESET_MAX + 1) if i not in used), None)
+                if pid is None:
+                    return self._json({"ok": False, "error": "预置点已满（%d 个）" % PRESET_MAX})
+                name = str(req.get("name") or "").strip()[:20] or "位置%d" % pid
+                res = CAM.save_preset(pid, name)
+                if res.get("error_code"):
+                    return self._json({"ok": False, "error_code": res.get("error_code")})
+                pres[str(pid)] = {"name": name}
+                save_presets(pres)
+                return self._json({"ok": True, "id": pid, "name": name})
+            elif cmd == "preset_goto":
+                CAM.moving = False
+                res = CAM.goto_preset(int(req.get("id") or 0))
+            elif cmd == "preset_delete":
+                pid = int(req.get("id") or 0)
+                res = CAM.clear_preset(pid)
+                if not res.get("error_code"):
+                    pres = load_presets()
+                    pres.pop(str(pid), None)
+                    save_presets(pres)
+            else:
+                return self._json({"ok": False, "error": "unknown cmd"})
+        except Exception as exc:
+            return self._json({"ok": False, "error": _short(exc)})
+        code = res.get("error_code", -1) if isinstance(res, dict) else -1
+        self._json({"ok": code == 0, "error_code": code})
+
+    # ---- MJPEG 推流 -----------------------------------------------------
+    def _stream_mjpeg(self, src):
+        src.ensure_started()
+        src.touch()
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=" + BOUNDARY)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Pragma", "no-cache")
+        self.end_headers()
+
+        last_seq = -1
+        last_send = time.time()
+        try:
+            while True:
+                with src.cond:
+                    src.cond.wait_for(lambda: src.jpeg is not None and src.seq != last_seq,
+                                      timeout=2.0)
+                    jpeg, seq = src.jpeg, src.seq
+                if jpeg is None or seq == last_seq:
+                    if time.time() - last_send > 20:  # 卡太久就断开，让浏览器重连
+                        return
+                    continue
+                last_seq = seq
+                last_send = time.time()
+                src.touch()
+                head = ("--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"
+                        % (BOUNDARY, len(jpeg))).encode()
+                self.wfile.write(head + jpeg + b"\r\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
+    # ---- 抓帧 ----------------------------------------------------------
+    def _snapshot(self, src):
+        try:
+            if src.key == "main":
+                jpeg = grab_full_frame("/stream1")
+            else:
+                src.ensure_started()
+                src.touch()
+                jpeg, _ = src.latest_jpeg()
+                if jpeg is None:
+                    raise RuntimeError("还没拿到画面")
+        except Exception as exc:
+            self._send_bytes(503, "text/plain; charset=utf-8",
+                             ("截图失败: %s\n" % _short(exc)).encode("utf-8"))
+            return
+        name = "ipc48aw-%s-%s.jpg" % (src.key, time.strftime("%Y%m%d-%H%M%S"))
+        self._send_bytes(200, "image/jpeg", jpeg,
+                         {"Content-Disposition": 'inline; filename="%s"' % name})
+
+    # ---- 状态 ----------------------------------------------------------
+    def _status(self):
+        now = time.time()
+        out = {"ip": CFG["ip"], "now": now, "sources": {}}
+        for key, s in SOURCES.items():
+            out["sources"][key] = {
+                "label": s.label,
+                "state": s.state,
+                "error": s.error,
+                "width": s.width,
+                "height": s.height,
+                "fps": s.fps,
+                "kbps": s.kbps,
+                "seq": s.seq,
+                "age_ms": int((now - s.ts) * 1000) if s.ts else None,
+            }
+        try:
+            st = CAM.ptz_status()
+            if st:
+                out["ptz"] = {
+                    "angle_x": round(float(st.get("angle_x", 0)), 1),
+                    "angle_y": round(float(st.get("angle_y", 0)), 1),
+                    "moving": CAM.moving,
+                }
+        except Exception as exc:
+            out["ptz"] = {"error": _short(exc)}
+        init = CFG.get("init_position") or {}
+        if init:
+            out["init_position"] = {"angle_x": init.get("angle_x"), "angle_y": init.get("angle_y")}
+        self._json(out)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="TL-IPC48AW 浏览器直播 demo")
+    ap.add_argument("--host", default=CFG.get("host", "127.0.0.1"),
+                    help="监听地址；默认读 config.json 的 host，0.0.0.0 开放给局域网")
+    ap.add_argument("--port", type=int, default=int(CFG.get("port", 8765)))
+    ap.add_argument("--open", action="store_true", help="启动后自动打开本机浏览器")
+    args = ap.parse_args()
+
+    SOURCES["sub"].ensure_started()
+    threading.Thread(target=ptz_watchdog, name="ptz-watchdog", daemon=True).start()
+    server = LiveServer((args.host, args.port), Handler)
+    server.daemon_threads = True
+    print("直播台已启动: http://%s:%d/   (Ctrl-C 退出)" % (args.host, args.port), flush=True)
+    if args.host in ("0.0.0.0", "::"):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("10.255.255.255", 1))
+            lan_ip = s.getsockname()[0]
+            s.close()
+            print("局域网访问: http://%s:%d/  （Windows 等机器直接用浏览器打开）"
+                  % (lan_ip, args.port), flush=True)
+        except Exception:
+            pass
+    if args.open:
+        import webbrowser
+        threading.Timer(1.5, lambda: webbrowser.open("http://127.0.0.1:%d/" % args.port)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已退出")
+
+
+if __name__ == "__main__":
+    main()

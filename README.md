@@ -1,0 +1,153 @@
+# ipc48aw-live
+
+把 **TP-LINK TL-IPC48AW**（800 万像素 4K 云台摄像头）变成浏览器里的「直播台 + 云台遥控 + 抓帧」。
+一个 Python 单文件服务 + 一个单页前端，自带 Windows 免安装整合包。
+
+> **非官方工具**：走的是摄像头的本地 RTSP 和本地 HTTP API（网页后台同一套 stok 会话），与 TP-LINK 官方无关；固件升级可能导致接口失效。仅用于你自己的设备。
+>
+> English: Browser livestream + PTZ console for the TP-LINK TL-IPC48AW camera — RTSP→MJPEG live view, web PTZ wheel / speed / presets / init-position reset, 4K snapshot, Windows portable bundle.
+
+![网页界面](docs/screenshots/web-ui.png)
+
+## 功能
+
+- **直播**：子码流 640×360@15 → MJPEG（约 15 fps）；可切「主码流预览」（4K→1600 宽，按需启动），双击画面全屏
+- **云台**：圆形方向盘，按住/拖向哪边就往哪边转（全向），松手停；云台转速 1–5 档；「云台复位」回到 `config.json` 里标定的初始化位置；键盘 `← ↑ ↓ →` 同样可转
+- **预置点**：保存当前位置 / 查看已存位置 / 去这里 / 删除（最多 8 个）
+- **抓帧**：子码流拍一张 / 4K 原图（3840×2160 JPEG）
+- **数字变焦条**：画面上沿 1x–5x 点状条（只是画面放大，本机型没有光学变焦马达）
+- **读数**：分辨率、帧率、输出码率、帧龄、状态、云台角度、初始化位置
+- **防失控**：浏览器按住时每 300 ms 续一次 `move`；服务端 1.2 s 没收到续期自动 `stop`
+- **Windows 免安装包**：解压双击 `start.bat` 即用（内置 Python 3.12 + 依赖）
+
+## 快速开始
+
+### 1. 源码运行（Linux / macOS / 已装 Python 的 Windows）
+
+```bash
+python3 -m pip install av pillow requests cryptography
+cp config.example.json config.json     # 填 ip / user / password
+python3 server.py                      # → 浏览器打开 http://127.0.0.1:8765/
+```
+
+- 开局域网访问：`config.json` 里 `"host": "0.0.0.0"`（或 `python3 server.py --host 0.0.0.0`）
+- 启动后自动开浏览器：`python3 server.py --open`
+- Windows 上把 `python3` 换成 `py -3`；需要 **Python ≥ 3.12**
+
+### 2. Windows 免安装包
+
+`dist/ipc48aw-live-win64.zip`（约 55 MB；随 Release 附件发布）——自带 Python 3.12 embeddable 与全部依赖：
+
+1. 解压到任意目录
+2. 双击 `start.bat`（会自动打开浏览器）
+3. 首次启动 Windows 防火墙弹窗 → 勾「专用网络」→ 允许
+
+文档：`docs/windows.md`（客户端用法 / 服务端在 Windows 上跑 / 免安装包 / 单文件 exe）。
+
+### 前置条件
+
+- 运行机器能访问摄像头：RTSP 554，HTTP 80（云台 API）；本仓库在 10.171.172.0/24 → 192.168.1.63 的路由环境验证过
+- 摄像头 RTSP 已开（默认开），知道摄像头的**设备密码**（首次配网时设的，不是 TP-LINK ID 密码）
+- Python ≥ 3.12（arm64/x64 均可，需要 PyAV 有轮子的平台）
+
+## 配置 `config.json`
+
+| 字段 | 说明 |
+|---|---|
+| `ip` | 摄像头 IP，如 `192.168.1.63` |
+| `user` / `password` | 摄像头本地账号（`admin`）与设备密码；URL 里会自动转义 |
+| `port` | Web 端口，默认 `8765` |
+| `host` | `127.0.0.1` 仅本机 / `0.0.0.0` 开放局域网（无鉴权，注意） |
+| `init_position.angle_x` / `angle_y` | 初始化位置的云台角度（取自 `ptz.status`，用于页面显示） |
+| `init_position.position_pan` / `position_tilt` | 初始化位置对应的 `absolute_move` 归一化坐标（「云台复位」用） |
+
+`config.example.json` 是模板；`config.json`、`presets.json` 已在 `.gitignore`，不要入库。
+
+**初始化位置怎么标定**（换一台相机/固件时）：先用手动方向键把摄像头转到你要的「初始化位置」，读 `GET /api/status` 的 `ptz.angle_x / angle_y`；再用下式换算：
+
+```
+position_pan  = (angle_x - 171.04) / 170.87
+position_tilt = (angle_y -  37.54) /  52.37
+```
+
+（171.04 / 170.87 / 37.54 / 52.37 是实测于本机的两个点：`absolute_move(0,0)` 落 171.04°/37.54°，`(0.5,0)` 落 256.48°，`(0,0.5)` 落 63.73°。换机请按同样方法重测。）`docs/camera-api.md` 有完整过程。
+
+## 页面操作
+
+| 区域 | 操作 |
+|---|---|
+| 画面 | 双击全屏；上沿点状条 1x–5x 数字放大（点或拖动） |
+| 云台圆盘 | 按住（或拖到）方向 → 转；松手/中心白键 → 停；键盘方向键同效 |
+| 云台转速 | `+ / −` 1–5 档 → 速度 0.2–1.0（默认 2） |
+| 云台复位 | 回到 `init_position` |
+| 保存当前位置 / 查看已存位置 | 写入预置点（id 1–8）/ 列表（去这里、删除） |
+| 切换码流 | 子码流（640×360）/ 主码流预览（1600 宽） |
+| 抓帧 | 子码流快照 / 4K 原图（新标签页打开） |
+
+## HTTP 接口（server.py）
+
+| 路径 | 方法 | 说明 |
+|---|---|---|
+| `/` | GET | 页面 |
+| `/stream.mjpeg?src=sub\|main` | GET | MJPEG 直播（所有浏览器共用一条 RTSP 连接，只保留最新帧） |
+| `/snapshot.jpg?src=sub\|main` | GET | 抓帧：sub = 最新子码流帧；main = 4K 原始 JPEG（约 2 s） |
+| `/api/status` | GET | 码流状态（宽高/fps/码率/帧龄/state）+ `ptz` 角度 + `init_position` |
+| `/api/ptz` | POST | `{"cmd":"move","x":-1..1,"y":-1..1}` / `stop` / `reset` / `preset_save` / `preset_goto`（`id`）/ `preset_delete`（`id`） |
+| `/api/presets` | GET | 预置点列表（名字存本地 `presets.json`） |
+
+摄像头本地 API（登录、云台、预置点）的逆向笔记：`docs/camera-api.md`。
+
+## 运行机制
+
+- **一条流**：`Source` 线程拉 RTSP，只存最新一帧的 JPEG（`Condition` 通知）→ 每个 HTTP 客户端各自读最新帧推 MJPEG。
+- **按需主码流**：切到主码流预览才起线程，20 s 无客户端自动停。
+- **云台**：`CameraAPI` 用 stok 会话直连摄像头 HTTP API；登录明文是 `tp_encode(password) + ":" + nonce` 后 RSA-1024。看门狗线程在 1.2 s 内没收到 `move` 续期就发 `stop`。
+- **预置点**：摄像头没有列举接口，所以名字记在本地 `presets.json`。
+
+## 已知限制
+
+- MJPEG 是逐帧 JPEG，输出码率比源码流大（子码流 4.4 Mbps、主码流预览 13.8 Mbps）→ v0.3 计划换 WebRTC 透传
+- 本机型**没有光学变焦**（`position_zoom_range` 是 0..0），1x–5x 只是前端放大
+- 预置点如果是在手机 App 里存的，网页列表看不到（id 1–8 仍可跳转）
+- **没有鉴权**，默认给本机/可信局域网用；要上公网等 v0.4（HTTPS + 登录）
+- 只适配 TL-IPC48AW-PLUS（固件 1.0.4 Build 260923）；其它型号的 API 未验证
+- Windows 免安装包还没在真 Windows 机器上验收（待办见 ROADMAP）
+
+## 路线图
+
+[v0.1 现状 → v0.2 工程化/性能/Windows → v0.3 WebRTC 直通 → v0.4 广域网安全 → v1.0 扩展](ROADMAP.md)
+
+## 目录结构（当前 v0.1）
+
+```
+ipc48aw-live/
+├─ README.md              本文件
+├─ ROADMAP.md             路线图（含 WebRTC 计划任务 W1–W7 与验收标准）
+├─ LICENSE                MIT + 非官方声明
+├─ config.example.json    配置模板
+├─ server.py              服务本体（页面/推流/云台/预置点/抓帧）
+├─ web/index.html         单页前端（内联 css/js）
+├─ docs/
+│  ├─ windows.md          Windows 使用指南（客户端/服务端/免安装包/exe）
+│  ├─ camera-api.md       摄像头本地 API 逆向笔记（含标定公式）
+│  ├─ HANDOFF-windows.md  给 Windows 上的 TeleAgent 的交接说明
+│  └─ screenshots/        页面截图 + 两张手机 App 云台截图（对照用）
+├─ scripts/
+│  └─ build_windows_bundle.sh   重新打 Windows 免安装包（Linux 上跑）
+└─ .github/workflows/build-windows.yml   在 windows-latest 上编单文件 exe
+```
+
+v0.2 计划拆成 `src/ipc48aw_live/{cli,config,camera_api,source,stream_server,ptz}.py` + `web/{style.css,app.js}` + `tests/`（见 ROADMAP）。
+
+## 开发
+
+- 依赖：`av`、`pillow`、`requests`、`cryptography`（其余 stdlib）
+- 测试（规划 v0.2）：`tp_encode` 向量（`Demo@2023` → `t7QgLnMwBTefbwK`）、presets 存取、`/api/ptz` 路由
+- Windows 免安装包重打：`bash scripts/build_windows_bundle.sh`（下载 python.org embeddable + pip 目标平台轮子 + zip）
+- 单文件 exe：见 `.github/workflows/build-windows.yml`
+
+## 许可与免责
+
+MIT（见 `LICENSE`）。本项目与 TP-LINK 无任何关联；接口来自对自有设备的观察，仅供学习与自用；请勿用于他人设备。
+
+> AI生成

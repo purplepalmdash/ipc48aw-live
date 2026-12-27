@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TL-IPC48AW · 直播台</title>
+<style>
+:root{
+  --bg:#0d1011; --ink:#e8e4da; --dim:#8b9892; --line:rgba(232,228,218,.14); --amber:#dfa23c;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font-family:"DejaVu Sans Mono",Consolas,"Noto Sans Mono CJK SC","Microsoft YaHei","Noto Sans CJK SC",monospace;
+  font-size:14px;line-height:1.55;
+}
+.mast{
+  display:flex;justify-content:space-between;align-items:baseline;gap:16px;
+  padding:18px 28px;border-bottom:1px solid var(--line);
+}
+.mast .name{font-size:15px;letter-spacing:.04em}
+.mast .name b{font-weight:700}
+.mast .tag{color:var(--amber);font-size:11px;letter-spacing:.18em;margin-left:10px}
+.mast .addr{color:var(--dim);font-size:12px;letter-spacing:.06em}
+main{
+  display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:24px;
+  padding:22px 28px 28px;align-items:start;
+}
+.stage{
+  position:relative;background:#050607;border:1px solid var(--line);
+  aspect-ratio:16/9;overflow:hidden;cursor:zoom-in;
+}
+.stage img{display:block;width:100%;height:100%;object-fit:contain;background:#050607;transition:transform .15s ease}
+.stage:fullscreen{border:0;background:#000}
+.thirds{
+  position:absolute;inset:0;pointer-events:none;opacity:.55;
+  background-image:linear-gradient(rgba(232,228,218,.10) 1px,transparent 1px),
+                   linear-gradient(90deg,rgba(232,228,218,.10) 1px,transparent 1px);
+  background-size:33.333% 33.333%;
+}
+.ticks i{position:absolute;width:18px;height:18px;opacity:.7;pointer-events:none}
+.ticks i:nth-child(1){left:10px;top:10px;border-left:2px solid var(--ink);border-top:2px solid var(--ink)}
+.ticks i:nth-child(2){right:10px;top:10px;border-right:2px solid var(--ink);border-top:2px solid var(--ink)}
+.ticks i:nth-child(3){left:10px;bottom:10px;border-left:2px solid var(--ink);border-bottom:2px solid var(--ink)}
+.ticks i:nth-child(4){right:10px;bottom:10px;border-right:2px solid var(--ink);border-bottom:2px solid var(--ink)}
+.hud{
+  position:absolute;font-size:11px;letter-spacing:.1em;color:var(--ink);
+  background:rgba(5,6,7,.6);padding:3px 7px;pointer-events:none;
+}
+.hud.bl{left:38px;bottom:18px}
+.hud.br{right:38px;bottom:18px;font-variant-numeric:tabular-nums}
+.veil{
+  position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  background:rgba(5,6,7,.78);font-size:13px;letter-spacing:.08em;pointer-events:none;
+}
+.veil.off{display:none}
+.rail h2{margin:22px 0 10px;font-size:11px;font-weight:400;letter-spacing:.22em;color:var(--dim)}
+.rail h2:first-child{margin-top:0}
+.read{margin:0}
+.read > div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line)}
+.read dt{color:var(--dim);font-size:12px}
+.read dd{margin:0;font-variant-numeric:tabular-nums}
+.switch,.btns{display:grid;gap:8px}
+button{
+  font:inherit;font-size:13px;color:var(--ink);background:transparent;
+  border:1px solid var(--line);padding:9px 12px;text-align:left;cursor:pointer;
+}
+button:hover{border-color:var(--dim)}
+button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.switch button.on{border-color:var(--amber);box-shadow:inset 3px 0 0 var(--amber)}
+/* ---- 云台：仿 App 圆盘 + 复位 + 转速 + 预置点 ---- */
+.ptzrow{display:grid;grid-template-columns:64px 1fr 54px;gap:6px;align-items:center}
+.ptzbtn{display:flex;flex-direction:column;align-items:center;gap:5px;border:0;padding:4px 0;color:var(--dim);font-size:11px;text-align:center}
+.ptzbtn:hover{color:var(--ink);border-color:transparent}
+.ptzbtn svg{display:block}
+.wheel{
+  position:relative;width:100%;max-width:196px;aspect-ratio:1;justify-self:center;border-radius:50%;
+  border:1px solid var(--line);color:var(--dim);
+  background:radial-gradient(circle at 34% 28%,#222a2d 0%,#161b1d 52%,#111517 100%);
+  box-shadow:0 12px 26px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.06);
+  touch-action:none;user-select:none;cursor:grab;
+}
+.wheel.active{border-color:var(--amber);color:var(--amber)}
+.war{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.wcenter{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:24%;aspect-ratio:1;padding:0;border-radius:50%;
+  border:0;background:radial-gradient(circle at 35% 30%,#f2efe7 0%,#cfccc2 70%,#b8b5ab 100%);
+  box-shadow:0 3px 8px rgba(0,0,0,.5);
+}
+.wcenter:hover{background:radial-gradient(circle at 35% 30%,#fffdf6 0%,#dbd8ce 70%,#c4c1b7 100%)}
+.speed{display:flex;flex-direction:column;align-items:center;gap:4px}
+.stepper{display:flex;flex-direction:column;align-items:center;width:36px;border:1px solid var(--line);border-radius:8px;padding:2px 0}
+.stepper button{border:0;padding:1px 0;width:100%;text-align:center;font-size:16px;line-height:1.3}
+.stepper span{padding:1px 0;font-variant-numeric:tabular-nums}
+.speed .lbl{font-size:10px;color:var(--dim);letter-spacing:.04em;white-space:nowrap}
+.presetrow{display:grid;grid-template-columns:1fr 1px 1fr;align-items:center;margin-top:10px}
+.presetrow button{border:0;padding:5px 2px;text-align:center;font-size:12px;color:var(--dim)}
+.presetrow button:hover{color:var(--ink);border-color:transparent}
+.vsep{width:1px;height:14px;background:var(--line);justify-self:center}
+.presetlist{margin-top:8px;border:1px solid var(--line)}
+.presetlist.off{display:none}
+.prow{display:flex;align-items:center;gap:6px;padding:5px 8px;border-bottom:1px solid var(--line);font-size:12px}
+.prow:last-child{border-bottom:0}
+.pname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prow button{border:1px solid var(--line);padding:1px 8px;font-size:12px;text-align:center;color:var(--dim)}
+.prow button:hover{color:var(--ink);border-color:var(--dim)}
+.pempty{padding:7px 8px;color:var(--dim);font-size:12px}
+/* ---- 画面上沿的变焦条（数字放大 1x-5x） ---- */
+.zoombar{
+  position:absolute;left:50%;top:14px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;
+  padding:4px 12px;border-radius:999px;background:rgba(5,6,7,.55);font-size:11px;color:var(--ink);
+  user-select:none;z-index:2;
+}
+.zdots{display:flex;align-items:center;gap:7px;padding:6px 2px;cursor:pointer;touch-action:none}
+.zdots i{width:6px;height:6px;border-radius:50%;background:rgba(232,228,218,.32)}
+.zdots i.on{background:var(--ink)}
+.hint{margin:22px 0 0;color:var(--dim);font-size:12px}
+@media (max-width:820px){
+  .mast{flex-direction:column;gap:2px;padding:14px 18px}
+  main{grid-template-columns:1fr;padding:16px 18px 24px}
+  .rail{max-width:520px}
+}
+</style>
+</head>
+<body>
+<header class="mast">
+  <div class="name"><b>TL-IPC48AW</b> / 直播台<span class="tag">CH-01</span></div>
+  <div class="addr">192.168.1.63 · RTSP → MJPEG</div>
+</header>
+
+<main>
+  <section class="stage" id="stage" aria-label="实时画面">
+    <img id="view" alt="实时画面" src="/stream.mjpeg?src=sub">
+    <div class="thirds"></div>
+    <div class="ticks"><i></i><i></i><i></i><i></i></div>
+    <div class="zoombar" title="数字变焦（本机型无光学变焦）">
+      <span id="zval">1x</span>
+      <div class="zdots" id="zdots" role="slider" aria-label="数字变焦" aria-valuemin="1" aria-valuemax="5" aria-valuenow="1" tabindex="0"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+      <span>5x</span>
+    </div>
+    <div class="hud bl" id="hud">SUB …</div>
+    <div class="hud br" id="clock">--:--:--.---</div>
+    <div class="veil" id="veil">连接中…</div>
+  </section>
+
+  <aside class="rail">
+    <h2>读数</h2>
+    <dl class="read">
+      <div><dt>源</dt><dd id="r-src">子码流</dd></div>
+      <div><dt>分辨率</dt><dd id="r-res">—</dd></div>
+      <div><dt>帧率</dt><dd id="r-fps">—</dd></div>
+      <div><dt>输出码率</dt><dd id="r-kbps">—</dd></div>
+      <div><dt>帧龄</dt><dd id="r-age">—</dd></div>
+      <div><dt>状态</dt><dd id="r-state">—</dd></div>
+      <div><dt>云台角度</dt><dd id="r-ptz">—</dd></div>
+      <div><dt>初始化位置</dt><dd id="r-init">—</dd></div>
+    </dl>
+
+    <h2>云台</h2>
+    <div class="ptzrow">
+      <button type="button" class="ptzbtn" id="ptz-home" aria-label="云台复位">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M19.5 4.5v4.6h-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>云台复位</span>
+      </button>
+      <div class="wheel" id="wheel" role="group" aria-label="云台方向：按住要去的方向拖动">
+        <svg class="war" viewBox="0 0 100 100" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M40 32 L50 22 L60 32 M40 42 L50 32 L60 42"/>
+            <path d="M40 68 L50 78 L60 68 M40 58 L50 68 L60 58"/>
+            <path d="M32 40 L22 50 L32 60 M42 40 L32 50 L42 60"/>
+            <path d="M68 40 L78 50 L68 60 M58 40 L68 50 L58 60"/>
+          </g>
+        </svg>
+        <button type="button" class="wcenter" id="ptz-stop" aria-label="停止"></button>
+      </div>
+      <div class="speed" aria-label="云台转速">
+        <div class="stepper">
+          <button type="button" id="spd-up" aria-label="加快转速">+</button>
+          <span id="spd-val">2</span>
+          <button type="button" id="spd-down" aria-label="减慢转速">−</button>
+        </div>
+        <span class="lbl">云台转速</span>
+      </div>
+    </div>
+    <div class="presetrow">
+      <button type="button" id="preset-save">保存当前位置</button>
+      <span class="vsep"></span>
+      <button type="button" id="preset-list-btn">查看已存位置</button>
+    </div>
+    <div class="presetlist off" id="preset-list"></div>
+
+    <h2>切换码流</h2>
+    <div class="switch" role="group" aria-label="切换码流">
+      <button type="button" data-src="sub" class="on">子码流 · 640×360</button>
+      <button type="button" data-src="main">主码流 · 1600 宽</button>
+    </div>
+
+    <h2>抓帧</h2>
+    <div class="btns">
+      <button type="button" id="shot-sub">拍一张（子码流）</button>
+      <button type="button" id="shot-main">拍 4K 原图</button>
+    </div>
+
+    <p class="hint">圆盘上按住要去的方向（或键盘 ← ↑ ↓ →）转云台，松手即停；中间白键是停。双击画面全屏。</p>
+  </aside>
+</main>
+
+<script>
+(function () {
+  var view = document.getElementById('view');
+  var hud = document.getElementById('hud');
+  var clock = document.getElementById('clock');
+  var veil = document.getElementById('veil');
+  var stage = document.getElementById('stage');
+  var src = { cur: 'sub', down: false };
+
+  var LABEL = { sub: '子码流', main: '主码流' };
+  var HUD = { sub: 'SUB 640×360', main: 'MAIN 1600' };
+  var STATE = { live: '直播中', starting: '连接中', reconnect: '重连中', idle: '未启动' };
+
+  function streamUrl(k) { return '/stream.mjpeg?src=' + k + '&t=' + Date.now(); }
+  function veilShow(text) {
+    if (text) { veil.textContent = text; veil.classList.remove('off'); }
+    else veil.classList.add('off');
+  }
+
+  function setSrc(k) {
+    src.cur = k;
+    src.down = false;
+    var bs = document.querySelectorAll('.switch button');
+    for (var i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].dataset.src === k);
+    veilShow('切换中…');
+    view.src = streamUrl(k);
+    hud.textContent = HUD[k] + ' …';
+  }
+  var switchers = document.querySelectorAll('.switch button');
+  for (var i = 0; i < switchers.length; i++) {
+    switchers[i].addEventListener('click', function () {
+      if (this.dataset.src !== src.cur) setSrc(this.dataset.src);
+    });
+  }
+
+  document.getElementById('shot-sub').addEventListener('click', function () {
+    window.open('/snapshot.jpg?src=sub&t=' + Date.now(), '_blank');
+  });
+  document.getElementById('shot-main').addEventListener('click', function () {
+    window.open('/snapshot.jpg?src=main&t=' + Date.now(), '_blank');
+  });
+
+  stage.addEventListener('dblclick', function () {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (stage.requestFullscreen) stage.requestFullscreen();
+  });
+
+  // ---- 云台：圆盘按住方向/拖动就转，松手停；档位 1-5 映射到速度 0.2-1.0 ----
+  var wheel = document.getElementById('wheel');
+  var ptz = { level: 2, unit: null, timer: null, pressed: false };
+
+  function ptzSend(obj) {
+    return fetch('/api/ptz', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj)
+    }).then(function (r) { return r.json(); }).catch(function () { return { ok: false }; });
+  }
+
+  function sendMove() {
+    if (!ptz.unit) return;
+    var v = ptz.level / 5;
+    ptzSend({ cmd: 'move', x: ptz.unit.x * v, y: ptz.unit.y * v });
+  }
+
+  function startMove(ux, uy) {
+    ptz.unit = { x: ux, y: uy };
+    wheel.classList.add('active');
+    sendMove();
+    if (!ptz.timer) ptz.timer = setInterval(sendMove, 300);
+  }
+
+  function stopMove() {
+    var was = ptz.unit;
+    ptz.unit = null;
+    wheel.classList.remove('active');
+    if (ptz.timer) { clearInterval(ptz.timer); ptz.timer = null; }
+    if (was) ptzSend({ cmd: 'stop' });
+  }
+
+  function wheelUnit(e) {
+    var r = wheel.getBoundingClientRect();
+    var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    var dx = e.clientX - cx, dy = cy - e.clientY;   // 屏幕向上为正
+    var len = Math.hypot(dx, dy), rad = r.width / 2;
+    if (len < rad * 0.2) return null;               // 中心区：停
+    return { x: dx / len, y: dy / len };
+  }
+
+  wheel.addEventListener('pointerdown', function (e) {
+    if (e.target.closest && e.target.closest('.wcenter')) return; // 中间按钮自己处理
+    e.preventDefault();
+    ptz.pressed = true;
+    try { wheel.setPointerCapture(e.pointerId); } catch (err) {}
+    var u = wheelUnit(e);
+    if (u) startMove(u.x, u.y); else stopMove();
+  });
+  wheel.addEventListener('pointermove', function (e) {
+    if (!ptz.pressed) return;
+    var u = wheelUnit(e);
+    if (u) startMove(u.x, u.y); else stopMove();
+  });
+  function wheelEnd() { ptz.pressed = false; stopMove(); }
+  wheel.addEventListener('pointerup', wheelEnd);
+  wheel.addEventListener('pointercancel', wheelEnd);
+
+  document.getElementById('ptz-stop').addEventListener('click', function (e) {
+    e.stopPropagation();
+    stopMove();
+    ptzSend({ cmd: 'stop' });
+  });
+  document.getElementById('ptz-home').addEventListener('click', function () { ptzSend({ cmd: 'reset' }); });
+
+  var spdVal = document.getElementById('spd-val');
+  function setLevel(n) {
+    ptz.level = Math.max(1, Math.min(5, n));
+    spdVal.textContent = ptz.level;
+    if (ptz.unit) sendMove();
+  }
+  document.getElementById('spd-up').addEventListener('click', function () { setLevel(ptz.level + 1); });
+  document.getElementById('spd-down').addEventListener('click', function () { setLevel(ptz.level - 1); });
+
+  var KEY = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+  window.addEventListener('keydown', function (e) {
+    var k = KEY[e.key];
+    if (!k || e.repeat) return;
+    var tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    e.preventDefault();
+    startMove(k[0], k[1]);
+  });
+  window.addEventListener('keyup', function (e) { if (KEY[e.key]) stopMove(); });
+
+  // ---- 预置点：保存当前位置 / 查看已存位置 ----
+  var presetListEl = document.getElementById('preset-list');
+  function renderPresets(list) {
+    presetListEl.innerHTML = '';
+    if (!list.length) {
+      var p = document.createElement('div');
+      p.className = 'pempty';
+      p.textContent = '还没有保存过位置';
+      presetListEl.appendChild(p);
+      return;
+    }
+    list.forEach(function (ps) {
+      var row = document.createElement('div'); row.className = 'prow';
+      var nm = document.createElement('span'); nm.className = 'pname';
+      nm.textContent = ps.id + ' · ' + ps.name;
+      var go = document.createElement('button'); go.type = 'button'; go.textContent = '去这里';
+      go.addEventListener('click', function () { ptzSend({ cmd: 'preset_goto', id: ps.id }); });
+      var del = document.createElement('button'); del.type = 'button'; del.textContent = '删除';
+      del.addEventListener('click', function () {
+        ptzSend({ cmd: 'preset_delete', id: ps.id }).then(function (r) { if (r.ok) loadPresets(); });
+      });
+      row.appendChild(nm); row.appendChild(go); row.appendChild(del);
+      presetListEl.appendChild(row);
+    });
+  }
+  function loadPresets() {
+    fetch('/api/presets', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { renderPresets(d.presets || []); }).catch(function () {});
+  }
+  document.getElementById('preset-list-btn').addEventListener('click', function () {
+    presetListEl.classList.toggle('off');
+    if (!presetListEl.classList.contains('off')) loadPresets();
+  });
+  var saveBtn = document.getElementById('preset-save');
+  saveBtn.addEventListener('click', function () {
+    ptzSend({ cmd: 'preset_save' }).then(function (r) {
+      if (r.ok) {
+        saveBtn.textContent = '已存：' + r.name;
+        presetListEl.classList.remove('off');
+        loadPresets();
+      } else {
+        saveBtn.textContent = r.error || '保存失败';
+      }
+      setTimeout(function () { saveBtn.textContent = '保存当前位置'; }, 1600);
+    });
+  });
+
+  // ---- 数字变焦条：1x-5x 只放大画面（本机型没有光学变焦） ----
+  var zval = document.getElementById('zval');
+  var zdots = document.getElementById('zdots');
+  var zoomVal = 1, zdrag = false;
+  function setZoom(z) {
+    zoomVal = Math.max(1, Math.min(5, Math.round(z)));
+    zval.textContent = zoomVal + 'x';
+    view.style.transform = zoomVal === 1 ? '' : 'scale(' + zoomVal + ')';
+    zdots.setAttribute('aria-valuenow', zoomVal);
+    var dots = zdots.children;
+    for (var i = 0; i < dots.length; i++) dots[i].classList.toggle('on', i < zoomVal);
+  }
+  function zoomFromEvent(e) {
+    var r = zdots.getBoundingClientRect();
+    var t = (e.clientX - r.left) / r.width;
+    setZoom(1 + Math.max(0, Math.min(1, t)) * 4);
+  }
+  zdots.addEventListener('pointerdown', function (e) {
+    e.preventDefault(); zdrag = true;
+    try { zdots.setPointerCapture(e.pointerId); } catch (err) {}
+    zoomFromEvent(e);
+  });
+  zdots.addEventListener('pointermove', function (e) { if (zdrag) zoomFromEvent(e); });
+  zdots.addEventListener('pointerup', function () { zdrag = false; });
+  zdots.addEventListener('pointercancel', function () { zdrag = false; });
+
+  setInterval(function () {
+    var d = new Date(), p = function (n) { return String(n).padStart(2, '0'); };
+    clock.textContent = p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) +
+      '.' + String(d.getMilliseconds()).padStart(3, '0');
+  }, 57);
+
+  function poll() {
+    fetch('/api/status', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (data) {
+      var cur = data.sources[src.cur];
+      if (!cur) return;
+      document.getElementById('r-src').textContent = LABEL[src.cur] + (src.cur === 'main' ? ' · 1600 宽' : '');
+      document.getElementById('r-res').textContent = cur.width ? cur.width + '×' + cur.height : '—';
+      document.getElementById('r-fps').textContent = cur.fps ? cur.fps.toFixed(1) + ' fps' : '—';
+      document.getElementById('r-kbps').textContent = cur.kbps ? cur.kbps + ' kbps' : '—';
+      document.getElementById('r-age').textContent = cur.age_ms == null ? '—' : cur.age_ms + ' ms';
+      document.getElementById('r-state').textContent = STATE[cur.state] || cur.state;
+      if (data.ptz && data.ptz.angle_x != null) {
+        document.getElementById('r-ptz').textContent =
+          data.ptz.angle_x.toFixed(1) + '° / ' + data.ptz.angle_y.toFixed(1) + '°';
+      }
+      if (data.init_position && data.init_position.angle_x != null) {
+        document.getElementById('r-init').textContent =
+          Number(data.init_position.angle_x).toFixed(1) + '° / ' + Number(data.init_position.angle_y).toFixed(1) + '°';
+      }
+
+      if (cur.state === 'live') {
+        if (src.down) { src.down = false; view.src = streamUrl(src.cur); }
+        veilShow(null);
+        hud.textContent = HUD[src.cur] + (cur.fps ? ' · ' + Math.round(cur.fps) + 'p' : '');
+      } else {
+        src.down = true;
+        veilShow((STATE[cur.state] || cur.state) + '…');
+      }
+    }).catch(function () {});
+  }
+  setInterval(poll, 1000);
+  poll();
+})();
+</script>
+</body>
+</html>

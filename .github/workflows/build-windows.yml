@@ -1,0 +1,32 @@
+name: build-windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: pip install av pillow requests cryptography pyinstaller
+      - name: Build onefile exe（web 打进 exe，config.json 放在 exe 旁边）
+        run: pyinstaller --noconfirm --onefile --clean --name ipc48aw-live --collect-all av --add-data "web;web" server.py
+      - name: Smoke test（起服务 + 取首页）
+        shell: pwsh
+        run: |
+          Copy-Item config.example.json dist\config.json
+          $p = Start-Process -FilePath dist\ipc48aw-live.exe -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 6
+          $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/ -TimeoutSec 10
+          "HTTP " + $r.StatusCode
+          Stop-Process -Id $p.Id -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipc48aw-live-win64-exe
+          path: dist/ipc48aw-live.exe
