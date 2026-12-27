@@ -76,17 +76,28 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 .ptzbtn svg{display:block}
 .wheel{
   position:relative;width:100%;max-width:196px;aspect-ratio:1;justify-self:center;border-radius:50%;
-  border:1px solid var(--line);color:var(--dim);
+  border:1px solid var(--line);
   background:radial-gradient(circle at 34% 28%,#222a2d 0%,#161b1d 52%,#111517 100%);
-  box-shadow:0 12px 26px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.06);
-  touch-action:none;user-select:none;cursor:grab;
+  box-shadow:0 12px 26px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.05);
+  touch-action:none;user-select:none;
 }
-.wheel.active{border-color:var(--amber);color:var(--amber)}
-.war{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.wheel.active{border-color:var(--amber)}
+/* 四个方向键：各自独立的大圆按钮（悬停/按下高亮），不再靠点圆盘猜方向，点击不会错位 */
+.wdir{
+  position:absolute;width:30%;aspect-ratio:1;padding:0;display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--line);border-radius:50%;background:rgba(232,228,218,.07);color:var(--ink);cursor:pointer;
+  transition:background .12s,border-color .12s,color .12s;
+}
+.wdir:hover{border-color:var(--amber);color:var(--amber);background:rgba(223,162,60,.14)}
+.wdir.on{border-color:var(--amber);background:var(--amber);color:#14120c}
+.wdir.up{top:3%;left:35%}
+.wdir.down{bottom:3%;left:35%}
+.wdir.left{left:3%;top:35%}
+.wdir.right{right:3%;top:35%}
 .wcenter{
   position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:24%;aspect-ratio:1;padding:0;border-radius:50%;
   border:0;background:radial-gradient(circle at 35% 30%,#f2efe7 0%,#cfccc2 70%,#b8b5ab 100%);
-  box-shadow:0 3px 8px rgba(0,0,0,.5);
+  box-shadow:0 3px 8px rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;color:#4a463e;
 }
 .wcenter:hover{background:radial-gradient(circle at 35% 30%,#fffdf6 0%,#dbd8ce 70%,#c4c1b7 100%)}
 .speed{display:flex;flex-direction:column;align-items:center;gap:4px}
@@ -163,16 +174,22 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
         <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M19.5 4.5v4.6h-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span>云台复位</span>
       </button>
-      <div class="wheel" id="wheel" role="group" aria-label="云台方向：按住要去的方向拖动">
-        <svg class="war" viewBox="0 0 100 100" aria-hidden="true">
-          <g fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M40 32 L50 22 L60 32 M40 42 L50 32 L60 42"/>
-            <path d="M40 68 L50 78 L60 68 M40 58 L50 68 L60 58"/>
-            <path d="M32 40 L22 50 L32 60 M42 40 L32 50 L42 60"/>
-            <path d="M68 40 L78 50 L68 60 M58 40 L68 50 L58 60"/>
-          </g>
-        </svg>
-        <button type="button" class="wcenter" id="ptz-stop" aria-label="停止"></button>
+      <div class="wheel" id="wheel" role="group" aria-label="云台方向">
+        <button type="button" class="wdir up" data-dx="0" data-dy="1" aria-label="向上转">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 13l6-6 6 6M6 19l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="wdir right" data-dx="1" data-dy="0" aria-label="向右转">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M11 6l6 6-6 6M5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="wdir down" data-dx="0" data-dy="-1" aria-label="向下转">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 11l6 6 6-6M6 5l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="wdir left" data-dx="-1" data-dy="0" aria-label="向左转">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M13 6l-6 6 6 6M19 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="wcenter" id="ptz-stop" aria-label="停止">
+          <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>
+        </button>
       </div>
       <div class="speed" aria-label="云台转速">
         <div class="stepper">
@@ -202,7 +219,7 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
       <button type="button" id="shot-main">拍 4K 原图</button>
     </div>
 
-    <p class="hint">圆盘上按住要去的方向（或键盘 ← ↑ ↓ →）转云台，松手即停；中间白键是停。双击画面全屏。</p>
+    <p class="hint">按住圆盘上的方向按钮（或键盘 ← ↑ ↓ →）转云台，松手即停；中间圆钮是停。双击画面全屏。</p>
   </aside>
 </main>
 
@@ -255,7 +272,7 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 
   // ---- 云台：圆盘按住方向/拖动就转，松手停；档位 1-5 映射到速度 0.2-1.0 ----
   var wheel = document.getElementById('wheel');
-  var ptz = { level: 2, unit: null, timer: null, pressed: false };
+  var ptz = { level: 2, unit: null, timer: null };
 
   function ptzSend(obj) {
     return fetch('/api/ptz', {
@@ -269,9 +286,18 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
     ptzSend({ cmd: 'move', x: ptz.unit.x * v, y: ptz.unit.y * v });
   }
 
+  function highlightDir(ux, uy) {
+    var bs = document.querySelectorAll('.wdir');
+    for (var i = 0; i < bs.length; i++) {
+      var hit = Number(bs[i].dataset.dx) === ux && Number(bs[i].dataset.dy) === uy;
+      bs[i].classList.toggle('on', hit);
+    }
+  }
+
   function startMove(ux, uy) {
     ptz.unit = { x: ux, y: uy };
     wheel.classList.add('active');
+    highlightDir(ux, uy);
     sendMove();
     if (!ptz.timer) ptz.timer = setInterval(sendMove, 300);
   }
@@ -280,35 +306,26 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
     var was = ptz.unit;
     ptz.unit = null;
     wheel.classList.remove('active');
+    highlightDir(0, 0);
     if (ptz.timer) { clearInterval(ptz.timer); ptz.timer = null; }
     if (was) ptzSend({ cmd: 'stop' });
   }
 
-  function wheelUnit(e) {
-    var r = wheel.getBoundingClientRect();
-    var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    var dx = e.clientX - cx, dy = cy - e.clientY;   // 屏幕向上为正
-    var len = Math.hypot(dx, dy), rad = r.width / 2;
-    if (len < rad * 0.2) return null;               // 中心区：停
-    return { x: dx / len, y: dy / len };
+  // 四个方向键各自独立：pointerdown 转，松手/取消停（按钮本身捕获指针，点哪就是哪，不会错位）
+  var dirBtns = document.querySelectorAll('.wdir');
+  for (var di = 0; di < dirBtns.length; di++) {
+    (function (b) {
+      b.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        try { b.setPointerCapture(e.pointerId); } catch (err) {}
+        startMove(Number(b.dataset.dx), Number(b.dataset.dy));
+      });
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (ev) {
+        b.addEventListener(ev, function () { stopMove(); });
+      });
+      b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    })(dirBtns[di]);
   }
-
-  wheel.addEventListener('pointerdown', function (e) {
-    if (e.target.closest && e.target.closest('.wcenter')) return; // 中间按钮自己处理
-    e.preventDefault();
-    ptz.pressed = true;
-    try { wheel.setPointerCapture(e.pointerId); } catch (err) {}
-    var u = wheelUnit(e);
-    if (u) startMove(u.x, u.y); else stopMove();
-  });
-  wheel.addEventListener('pointermove', function (e) {
-    if (!ptz.pressed) return;
-    var u = wheelUnit(e);
-    if (u) startMove(u.x, u.y); else stopMove();
-  });
-  function wheelEnd() { ptz.pressed = false; stopMove(); }
-  wheel.addEventListener('pointerup', wheelEnd);
-  wheel.addEventListener('pointercancel', wheelEnd);
 
   document.getElementById('ptz-stop').addEventListener('click', function (e) {
     e.stopPropagation();
