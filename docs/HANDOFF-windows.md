@@ -1,6 +1,6 @@
 # 交接：Windows 端验收（给 Windows 上的 TeleAgent）
 
-> **状态（2026-12-27）**：首次 Windows 验收已完成（结果见 `docs/windows.md` E / F 节）。下一份待办见 `docs/TODO-v0.1.1-windows.md`（v0.1.1 Release + 首次设置「测试连接」）。
+> **状态（2026-12-27）**：首次 Windows 验收（`docs/windows.md` E / F 节）、`v0.1.1` Release 与首次设置「测试连接」均已完成；`docs/TODO-v0.1.1-windows.md` 已归档。
 
 ## 背景一句话
 
@@ -11,12 +11,13 @@
 ## 仓库 / 素材在哪
 
 - 仓库：`ipc48aw-live`（本目录；README.md / ROADMAP.md / docs/windows.md / docs/camera-api.md）
-- Windows 包：`dist/ipc48aw-live-win64.zip`（**不入 git**；公开版，**不含 config.json**）
-  - 直接下载：<https://github.com/purplepalmdash/ipc48aw-live/releases/download/v0.1/ipc48aw-live-win64.zip>
+- Windows 包（v0.1.1，公开版，**不含 config.json**）：
+  - 一键安装包（推荐）`ipc48aw-live-setup-win64.exe`：<https://github.com/purplepalmdash/ipc48aw-live/releases/download/v0.1.1/ipc48aw-live-setup-win64.exe>
+  - 免安装 `ipc48aw-live-win64.zip`：<https://github.com/purplepalmdash/ipc48aw-live/releases/download/v0.1.1/ipc48aw-live-win64.zip>
+  - 校验和 `sha256sums.txt`：<https://github.com/purplepalmdash/ipc48aw-live/releases/download/v0.1.1/sha256sums.txt>
   - 仓库：<https://github.com/purplepalmdash/ipc48aw-live> · Gitee 镜像 <https://gitee.com/dash1218/ipc48aw-live>
-  - 带配置的私有包：`dist/ipc48aw-live-win64-with-config.zip`（只在 Linux 机器的 `dist/`，里面 `config.json` 已填好，别公开）
-  - 内置的 `config.json` 已填了这台摄像头（`192.168.1.63`，`admin`，密码见 config.json）；若包里没有，问我要。
-- 服务端地址/账号：摄像头 `192.168.1.63`，本地账号 `admin`，密码在 `config.json`。
+  - 带配置的私有包：`dist/ipc48aw-live-win64-with-config.zip`（只在作者本机 `dist/`，`config.json` 已填好，别公开）
+- 服务端地址/账号：摄像头 `192.168.1.63`，本地账号 `admin`，密码在本地 `config.json`（不入库）。
 - 页面：`http://127.0.0.1:8765/`（本机）；`http://<本机IP>:8765/`（局域网）
 
 ## 要做的事（验收清单）

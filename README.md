@@ -24,7 +24,9 @@
 ## 快速开始
 
 > 仓库：GitHub <https://github.com/purplepalmdash/ipc48aw-live> · Gitee 镜像 <https://gitee.com/dash1218/ipc48aw-live>
-> Windows 免安装包直达：<https://github.com/purplepalmdash/ipc48aw-live/releases/download/v0.1/ipc48aw-live-win64.zip>（公开版，不含 `config.json`）
+> **Windows 一键安装包（推荐）v0.1.1**：<https://github.com/purplepalmdash/ipc48aw-live/releases/download/v0.1.1/ipc48aw-live-setup-win64.exe>
+> Windows 免安装 zip v0.1.1：<https://github.com/purplepalmdash/ipc48aw-live/releases/download/v0.1.1/ipc48aw-live-win64.zip>（公开版，不含 `config.json`）
+> 校验和：<https://github.com/purplepalmdash/ipc48aw-live/releases/download/v0.1.1/sha256sums.txt>
 
 ### 1. 源码运行（Linux / macOS / 已装 Python 的 Windows）
 
@@ -46,18 +48,19 @@ python3 server.py                      # → 浏览器打开 http://127.0.0.1:87
 1. 双击 `ipc48aw-live-setup-win64.exe`（中文向导，不需要管理员）
 2. 选安装位置（默认 `%LOCALAPPDATA%\Programs\ipc48aw-live`）
 3. 「选择附加任务」里勾选要不要 **创建开始菜单条目** / **创建桌面快捷方式**（默认都勾）
-4. 完成页可勾「立即运行」；首次运行没有 `config.json`（或密码为空）会弹「首次设置」对话框，填 IP / 账号 / 设备密码，保存后启动
+4. 完成页可勾「立即运行」；首次运行没有 `config.json`（或密码为空）会弹「首次设置」对话框，填 IP / 账号 / 设备密码（可先点「测试连接」验证：TCP 554/80 → HTTP 登录 → RTSP stream2，不写配置），再「保存并启动」
 5. 卸载：开始菜单里的「卸载 TL-IPC48AW 直播台」或 设置 → 应用（会一并删除 `config.json` / `presets.json`）
 
 窗口关闭即停服务，不常驻后台；任务栏图标需安装后右键快捷方式 →「固定到任务栏」（Windows 10+ 不允许安装包自动固定）。详见 `docs/windows.md` F 节。
 
 ### 3. Windows 免安装包（zip）
 
-`dist/ipc48aw-live-win64.zip`（约 55 MB；随 Release 附件发布，**不含 config.json**，首次使用先复制 `config.example.json` 为 `config.json` 并填好）——自带 Python 3.12 embeddable 与全部依赖：
+`ipc48aw-live-win64.zip`（约 54 MB；随 Release 附件发布，**不含 config.json**）——自带 Python 3.12 embeddable 与全部依赖：
 
 1. 解压到任意目录
 2. 双击 `start.bat`（会自动打开浏览器）
-3. 首次启动 Windows 防火墙弹窗 → 勾「专用网络」→ 允许
+3. 首次运行没有 `config.json` 时，会在控制台提示填摄像头 IP / 账号 / 设备密码（zip 内嵌 Python 不带 tkinter，所以在控制台里问；安装包版会弹对话框）→ 自动写 `config.json`；也可以先手动把 `config.example.json` 复制成 `config.json` 再改
+4. 首次启动 Windows 防火墙弹窗 → 勾「专用网络」→ 允许
    - 注：带摄像头密码的私有包 `ipc48aw-live-win64-with-config.zip` 只在作者本机 `dist/`，**不要传公开 Release**
 
 文档：`docs/windows.md`（客户端用法 / 服务端在 Windows 上跑 / 免安装包 / 单文件 exe / 一键安装包）。

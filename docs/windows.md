@@ -93,7 +93,7 @@ Windows 上：
 3. 浏览器自动打开 `http://127.0.0.1:8765/`；启动窗口里也会打印局域网地址
 4. 首次启动 Windows 防火墙会弹窗 → 勾「专用网络」→ 允许访问
 
-- 公开包里**不含 `config.json`**：首次使用先把 `config.example.json` 复制成 `config.json`，填好 `ip` / `user` / `password`（账号 `admin`，密码是设备密码）；如果拿到的是作者带配置的私有包，则包里已带 `config.json`，直接改它即可
+- 公开包里**不含 `config.json`**：首次运行 `start.bat` 时会在控制台提示填摄像头 IP / 账号 / 设备密码（zip 内嵌 Python 不带 tkinter，所以在控制台里问），自动写回 `config.json`；也可以先手动把 `config.example.json` 复制成 `config.json` 改好；私有包自带 `config.json`，直接改它即可
 - 只想本机看，不想暴露给局域网：把 `config.json` 里 `"host"` 改回 `"127.0.0.1"`（默认就是 `127.0.0.1`）
 - 目录里的 `python\` 是 Python 3.12 embeddable（含 `vcruntime140.dll`），`Lib\site-packages` 是 pip 装好的 av / pillow / requests / cryptography
 - 不改系统、不写注册表：整个文件夹删掉即卸载
@@ -160,6 +160,7 @@ Windows 上：
   - 账号（默认 `admin`）
   - 设备密码（掩码输入，可勾「显示密码」）
   - 点「保存并启动」/ 回车：写入安装目录的 `config.json` → 继续启动服务并打开浏览器；点「取消」/ Esc：退出，不写配置
+  - 点「**测试连接**」：不关闭窗口、不写 `config.json`，在后台线程依次探测 **TCP 554 / 80 → HTTP 登录（只试一次，失败显示 `-40401` 与设备返回的剩余次数）→ RTSP `DESCRIBE stream2`**，结果显示在窗口里（成功绿色、失败红色，说清哪一步）；测试期间按钮变「测试中…」并禁用，界面不卡
 - 对话框依赖内嵌 Python 的 tkinter（安装包已注入 tcl/tk）；**没有图形界面时**（例如无桌面的 Linux、管道里跑）自动退回控制台输入；设 `IPC48AW_NO_PROMPT=1` 可禁用询问（直接退出）。
 - 已经填过密码（`config.json` 有 `password`）时不会再弹。
 
@@ -185,6 +186,17 @@ powershell -ExecutionPolicy Bypass -File scripts\build_windows_installer.ps1
 | 无 `config.json` 首次运行：弹出「首次设置」对话框；粘贴密码 + 回车后 `config.json` 写对（含模板里的 `init_position`），服务子码流 640×360、14.5 fps live；Esc 取消不写配置 | 通过 |
 | 已有 `config.json`（带密码）启动：不弹框，直接直播 | 通过 |
 | 卸载（`unins000.exe /VERYSILENT`）退出码 0：安装目录、开始菜单文件夹、桌面快捷方式、注册表项、`config.json` 全部清理干净 | 通过 |
+
+**「测试连接」验收（2026-12-27，Windows 11）**
+
+| 验收项 | 结果 |
+|---|---|
+| 正确密码点「测试连接」→ 绿色「连接成功：HTTP 登录 OK，RTSP stream2 200」（约 0.3 s）；不写 `config.json`；再「保存并启动」→ 640×360、13.8 fps live | 通过 |
+| 故意填错密码 → 红色「登录失败（-40401）：设备密码不对（剩余 9 次）」（剩余次数取设备应答 `data.time`）；不写 `config.json`；只试一次不重试 | 通过 |
+| 不可达 IP（192.0.2.1）→ 约 3.0 s 返回「连不上 192.0.2.1:554（RTSP）— 检查 IP / 同网段 / 防火墙」；测试期间按钮「测试中…」禁用、界面不卡 | 通过 |
+| Esc 取消不写配置；控制台回退（无 tkinter 的 zip 同款内嵌 Python）仍可用：提示填 IP / 账号 / 密码 → 写 `config.json` → 640×360 live | 通过 |
+
+> 顺带修复：`_short()` 现在会把异常信息里的 `rtsp://user:password@host` 打码（此前 RTSP 连接失败时 `/api/status` 的 `error` 字段会带出明文密码）。
 
 > 说明：安装包不含任何摄像头密码（已确认 setup exe 内无密码字节、无 `config.json`）。安装包未做代码签名，从网络下载后若出现 SmartScreen 提示属正常，点「仍要运行」即可。
 
