@@ -36,11 +36,12 @@ python3 server.py                      # → 浏览器打开 http://127.0.0.1:87
 
 ### 2. Windows 免安装包
 
-`dist/ipc48aw-live-win64.zip`（约 55 MB；随 Release 附件发布）——自带 Python 3.12 embeddable 与全部依赖：
+`dist/ipc48aw-live-win64.zip`（约 55 MB；随 Release 附件发布，**不含 config.json**，首次使用先复制 `config.example.json` 为 `config.json` 并填好）——自带 Python 3.12 embeddable 与全部依赖：
 
 1. 解压到任意目录
 2. 双击 `start.bat`（会自动打开浏览器）
 3. 首次启动 Windows 防火墙弹窗 → 勾「专用网络」→ 允许
+   - 注：带摄像头密码的私有包 `ipc48aw-live-win64-with-config.zip` 只在作者本机 `dist/`，**不要传公开 Release**
 
 文档：`docs/windows.md`（客户端用法 / 服务端在 Windows 上跑 / 免安装包 / 单文件 exe）。
 

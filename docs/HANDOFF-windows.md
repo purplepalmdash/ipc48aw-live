@@ -9,7 +9,8 @@
 ## 仓库 / 素材在哪
 
 - 仓库：`ipc48aw-live`（本目录；README.md / ROADMAP.md / docs/windows.md / docs/camera-api.md）
-- Windows 包：`dist/ipc48aw-live-win64.zip`（**不入 git**，在 GitHub/Gitee 的 Release 附件里；或者从 Linux 机器拷）
+- Windows 包：`dist/ipc48aw-live-win64.zip`（**不入 git**，在 GitHub/Gitee 的 Release 附件里；公开版，**不含 config.json**）
+  - 带配置的私有包：`dist/ipc48aw-live-win64-with-config.zip`（只在 Linux 机器的 `dist/`，里面 `config.json` 已填好，别公开）
   - 内置的 `config.json` 已填了这台摄像头（`192.168.1.63`，`admin`，密码见 config.json）；若包里没有，问我要。
 - 服务端地址/账号：摄像头 `192.168.1.63`，本地账号 `admin`，密码在 `config.json`。
 - 页面：`http://127.0.0.1:8765/`（本机）；`http://<本机IP>:8765/`（局域网）
