@@ -147,13 +147,19 @@ def _ask_config_dialog(cfg):
         try:
             ok, msg = test_q.get_nowait()
         except queue.Empty:
-            if root.winfo_exists():
-                root.after(100, poll_test)
+            try:
+                if root.winfo_exists():
+                    root.after(100, poll_test)
+            except Exception:      # 对话框已被关掉
+                pass
             return
-        if not root.winfo_exists():
-            return
-        test_btn.config(text="测试连接", state="normal")
-        testmsg.config(text=msg, fg="#1a7f37" if ok else "#b00000")
+        try:
+            if not root.winfo_exists():
+                return
+            test_btn.config(text="测试连接", state="normal")
+            testmsg.config(text=msg, fg="#1a7f37" if ok else "#b00000")
+        except Exception:          # 对话框在测试期间被 Esc 关掉
+            pass
 
     def on_test():
         ip, user, pw = v_ip.get().strip(), v_user.get().strip(), v_pw.get()
@@ -250,15 +256,13 @@ def _short(exc):
 class Source:
     """一路 RTSP 码流的后台抓帧线程：只保留最新一帧 JPEG，多个浏览器共享同一条 RTSP 连接。"""
 
-    def __init__(self, key, label, path, max_width=None, quality=82,
-                 autostop=False, idle_timeout=20.0):
+    def __init__(self, key, label, path, max_width=None, quality=82, idle_timeout=6.0):
         self.key = key
         self.label = label
         self.path = path
         self.url = rtsp_url(path)
         self.max_width = max_width
         self.quality = quality
-        self.autostop = autostop
         self.idle_timeout = idle_timeout
 
         self.cond = threading.Condition()
@@ -294,16 +298,24 @@ class Source:
         with self.cond:
             self.cond.notify_all()
 
-    def latest_jpeg(self, wait=5.0):
+    def latest_jpeg(self, wait=5.0, newer_than=None):
+        """newer_than 给定时只等比该 seq 更新的帧（空闲后叫醒线程时，旧缓存不能当新画面用）。"""
         deadline = time.time() + wait
         with self.cond:
-            while self.jpeg is None and time.time() < deadline:
+            while (self.jpeg is None or (newer_than is not None and self.seq == newer_than)) \
+                    and time.time() < deadline:
                 self.cond.wait(0.5)
+            if newer_than is not None and self.seq == newer_than:
+                return None, 0.0
             return self.jpeg, self.ts
 
     # ---- 抓帧循环 ------------------------------------------------------
     def _run(self):
         while True:
+            # 没人看时待机：不连 RTSP、不解码也不编码（CPU→0）；有客户端 touch 后 0.25 s 内醒来
+            self._set_state("idle")
+            while time.time() - self.last_client > 2.0:
+                time.sleep(0.25)
             try:
                 self._set_state("starting")
                 container = av.open(
@@ -347,10 +359,12 @@ class Source:
                         self.width, self.height = img.size
                         self.cond.notify_all()
 
-                    if self.autostop and now - self.last_client > self.idle_timeout:
+                    if now - self.last_client > self.idle_timeout:  # 观众都走了：停线程回到待机
+                        self.fps = 0.0
+                        self.kbps = 0
+                        self.ts = 0.0          # 让 /api/status 的帧龄显示为 “—”，别留个越来越大的旧值
                         self._set_state("idle")
-                        container.close()
-                        return
+                        break
             except Exception as exc:
                 self._set_state("reconnect", _short(exc))
             try:
@@ -459,9 +473,9 @@ def probe_camera(ip, user, password, timeout=3.0):
         except OSError:
             return False, "连不上 %s:%d（%s）— 检查 IP / 同网段 / 防火墙" % (ip, port, label)
     # 2) HTTP 登录：只试一次，绝不重试（设备约 10 次错误会临时锁定）
+    sess = requests.Session()
+    sess.trust_env = False  # 本地设备直连，别走系统代理
     try:
-        sess = requests.Session()
-        sess.trust_env = False  # 本地设备直连，别走系统代理
         base = "http://%s" % ip
         r = sess.post(base + "/", timeout=timeout, json={
             "method": "get", "user_management": {"name": ["get_encrypt_info"]}})
@@ -472,7 +486,9 @@ def probe_camera(ip, user, password, timeout=3.0):
         r = sess.post(base + "/", timeout=timeout, json={
             "method": "do", "login": {"username": user, "password": enc, "encrypt_type": "2"}})
         j = r.json() if r.content else {}
+        sess.close()
     except Exception as exc:
+        sess.close()
         return False, "HTTP 登录请求失败：%s" % _short(exc)
     if "stok" not in j:
         err = j.get("error_code")
@@ -626,9 +642,8 @@ class LiveServer(ThreadingHTTPServer):
 
 
 SOURCES = {
-    "sub": Source("sub", "子码流", "/stream2", quality=78),
-    "main": Source("main", "主码流", "/stream1", max_width=1600, quality=70,
-                   autostop=True, idle_timeout=20.0),
+    "sub": Source("sub", "子码流", "/stream2", quality=78, idle_timeout=6.0),
+    "main": Source("main", "主码流", "/stream1", max_width=1600, quality=70, idle_timeout=20.0),
 }
 
 
@@ -756,6 +771,7 @@ class Handler(BaseHTTPRequestHandler):
         last_send = time.time()
         try:
             while True:
+                src.touch()                  # 客户端还在等（哪怕源在重连）→ 保持“有人看”
                 with src.cond:
                     src.cond.wait_for(lambda: src.jpeg is not None and src.seq != last_seq,
                                       timeout=2.0)
@@ -782,9 +798,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 src.ensure_started()
                 src.touch()
-                jpeg, _ = src.latest_jpeg()
+                seq0 = src.seq
+                jpeg, _ = src.latest_jpeg(wait=8.0, newer_than=seq0)
                 if jpeg is None:
-                    raise RuntimeError("还没拿到画面")
+                    raise RuntimeError("还没拿到画面（可能摄像头没连上/超时）")
         except Exception as exc:
             self._send_bytes(503, "text/plain; charset=utf-8",
                              ("截图失败: %s\n" % _short(exc)).encode("utf-8"))

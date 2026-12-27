@@ -217,7 +217,7 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 
   var LABEL = { sub: '子码流', main: '主码流' };
   var HUD = { sub: 'SUB 640×360', main: 'MAIN 1600' };
-  var STATE = { live: '直播中', starting: '连接中', reconnect: '重连中', idle: '未启动' };
+  var STATE = { live: '直播中', starting: '连接中', reconnect: '重连中', idle: '待机' };
 
   function streamUrl(k) { return '/stream.mjpeg?src=' + k + '&t=' + Date.now(); }
   function veilShow(text) {
