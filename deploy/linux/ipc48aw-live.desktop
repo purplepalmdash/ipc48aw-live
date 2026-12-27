@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=TL-IPC48AW 直播台
+Name[en]=TL-IPC48AW Live
+Comment=打开摄像头直播台（直播 / 云台 / 预置点 / 抓帧）
+Comment[en]=Open the TL-IPC48AW web console
+Exec=xdg-open http://127.0.0.1:8765/
+Icon=ipc48aw-live
+Terminal=false
+Categories=AudioVideo;Video;Network;
+Keywords=camera;rtsp;tplink;ipc48aw;webcam;直播;摄像头;云台;
+StartupNotify=false

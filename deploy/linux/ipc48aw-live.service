@@ -1,0 +1,17 @@
+[Unit]
+Description=TL-IPC48AW 直播台 (RTSP to MJPEG + 云台/预置点)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=test
+Group=test
+WorkingDirectory=/opt/ipc48aw-live
+ExecStart=/usr/bin/python3 /opt/ipc48aw-live/server.py
+Restart=always
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
