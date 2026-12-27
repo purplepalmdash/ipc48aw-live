@@ -22,7 +22,7 @@
 
 ## 快速开始
 
-> 仓库：<https://github.com/purplepalmdash/ipc48aw-live>（Gitee 镜像稍后）
+> 仓库：GitHub <https://github.com/purplepalmdash/ipc48aw-live> · Gitee 镜像 <https://gitee.com/dash1218/ipc48aw-live>
 > Windows 免安装包直达：<https://github.com/purplepalmdash/ipc48aw-live/releases/download/v0.1/ipc48aw-live-win64.zip>（公开版，不含 `config.json`）
 
 ### 1. 源码运行（Linux / macOS / 已装 Python 的 Windows）
