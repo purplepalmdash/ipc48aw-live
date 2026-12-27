@@ -6,11 +6,14 @@
     python3 server.py                 # 然后浏览器打开 http://127.0.0.1:8765/
     python3 server.py --host 0.0.0.0  # 允许局域网里其他设备访问（无鉴权，谨慎）
 
+首次运行（没有 config.json 或密码为空）会弹出「首次设置」对话框让用户填摄像头 IP / 账号 / 密码，
+写回同目录的 config.json；没有图形界面时退回控制台输入（设 IPC48AW_NO_PROMPT=1 可禁用询问）。
 依赖: PyAV 装在 .temp/pylibs（pip3 install --target .temp/pylibs av），Pillow 系统自带。
 密码在 config.json 里，不要提交到仓库。
 """
 import argparse
 import base64
+import getpass
 import io
 import json
 import os
@@ -44,12 +47,134 @@ try:
 except ImportError as exc:  # pragma: no cover
     sys.exit("缺少依赖 %s —— 先跑: pip3 install --target .temp/pylibs av pillow" % exc.name)
 
-try:
-    with open(os.path.join(BASE, "config.json"), encoding="utf-8") as _f:
-        CFG = json.load(_f)
-except FileNotFoundError:
-    sys.exit("找不到 %s —— 把 config.example.json 复制成 config.json，填好摄像头 IP / 账号 / 密码"
-             % os.path.join(BASE, "config.json"))
+CONFIG_FILE = os.path.join(BASE, "config.json")
+EXAMPLE_FILE = os.path.join(BASE, "config.example.json")
+
+
+def _base_config():
+    """优先读 config.json；没有就用 config.example.json 打底（保留端口 / 初始化位置等默认值）。"""
+    for path in (CONFIG_FILE, EXAMPLE_FILE):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+    return {"ip": "192.168.1.63", "user": "admin", "password": "", "port": 8765, "host": "127.0.0.1"}
+
+
+def _ask_config_console(cfg):
+    """没有图形界面时的兜底：在控制台问一遍。"""
+    print("首次运行：请填写摄像头信息（直接回车保留方括号里的默认值）", flush=True)
+    try:
+        ip = input("摄像头 IP [%s]: " % cfg.get("ip", "")).strip() or str(cfg.get("ip", ""))
+        user = input("账号 [%s]: " % cfg.get("user", "admin")).strip() or str(cfg.get("user", "admin"))
+        pw = getpass.getpass("设备密码: ")
+    except (EOFError, KeyboardInterrupt):
+        return None
+    if not ip or not pw:
+        return None
+    cfg.update({"ip": ip, "user": user or "admin", "password": pw})
+    return cfg
+
+
+def _ask_config_dialog(cfg):
+    """首次运行且没有密码时弹出 Tk 对话框收集摄像头信息；返回新配置，用户取消返回 None。"""
+    import tkinter as tk
+
+    root = tk.Tk()
+    root.title("TL-IPC48AW 直播台 · 首次设置")
+    root.resizable(False, False)
+    frm = tk.Frame(root, padx=18, pady=14)
+    frm.pack(fill="both", expand=True)
+
+    tk.Label(frm, text="首次运行需要填写摄像头信息（只保存在本机 config.json）。",
+             anchor="w", justify="left").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+
+    v_ip = tk.StringVar(value=str(cfg.get("ip") or ""))
+    v_user = tk.StringVar(value=str(cfg.get("user") or "admin"))
+    v_pw = tk.StringVar(value="")
+    entries = {}
+    for row, (key, label, var, secret) in enumerate((
+            ("ip", "摄像头 IP", v_ip, False),
+            ("user", "账号", v_user, False),
+            ("password", "设备密码", v_pw, True)), start=1):
+        tk.Label(frm, text=label, anchor="w").grid(row=row, column=0, sticky="w", padx=(0, 10), pady=3)
+        ent = tk.Entry(frm, textvariable=var, width=30, show="*" if secret else "")
+        ent.grid(row=row, column=1, sticky="we", pady=3)
+        entries[key] = ent
+
+    v_show = tk.BooleanVar(value=False)
+    tk.Checkbutton(frm, text="显示密码", variable=v_show,
+                   command=lambda: entries["password"].config(show="" if v_show.get() else "*")
+                   ).grid(row=4, column=1, sticky="e", pady=(0, 4))
+    tk.Label(frm, text="密码是首次配网时在 App 里设的「设备密码」，不是 TP-LINK ID 密码。",
+             anchor="w", justify="left", wraplength=340, fg="#666666").grid(
+        row=5, column=0, columnspan=2, sticky="w", pady=(0, 6))
+    err = tk.Label(frm, text="", anchor="w", fg="#b00000")
+    err.grid(row=6, column=0, columnspan=2, sticky="w")
+
+    result = {}
+
+    def on_ok(*_):
+        ip, user, pw = v_ip.get().strip(), v_user.get().strip(), v_pw.get()
+        if not ip:
+            err.config(text="请填写摄像头 IP")
+            entries["ip"].focus_set()
+            return
+        if not pw:
+            err.config(text="请填写设备密码")
+            entries["password"].focus_set()
+            return
+        cfg.update({"ip": ip, "user": user or "admin", "password": pw})
+        result.update(cfg)
+        root.destroy()
+
+    def on_cancel(*_):
+        root.destroy()
+
+    btns = tk.Frame(frm)
+    btns.grid(row=7, column=0, columnspan=2, sticky="e", pady=(8, 0))
+    tk.Button(btns, text="取消", width=8, command=on_cancel).pack(side="right", padx=(6, 0))
+    tk.Button(btns, text="保存并启动", width=12, command=on_ok).pack(side="right")
+
+    root.bind("<Return>", on_ok)
+    root.bind("<Escape>", on_cancel)
+    entries["password"].focus_set()
+    root.update_idletasks()
+    w, h = root.winfo_reqwidth(), root.winfo_reqheight()
+    root.geometry("+%d+%d" % (max(0, (root.winfo_screenwidth() - w) // 2),
+                              max(0, (root.winfo_screenheight() - h) // 3)))
+    root.attributes("-topmost", True)
+    root.after(200, lambda: root.attributes("-topmost", False))
+    root.mainloop()
+    return result or None
+
+
+def load_config():
+    """读配置；首次运行（没有 config.json 或密码为空）弹对话框/控制台问一次，写回 config.json。"""
+    cfg = _base_config()
+    if cfg.get("password"):
+        return cfg
+    if os.environ.get("IPC48AW_NO_PROMPT"):
+        sys.exit("没有配置摄像头密码（IPC48AW_NO_PROMPT 已设置，不弹首次设置对话框）")
+    try:
+        cfg = _ask_config_dialog(dict(cfg))
+    except Exception:  # 没有 tkinter / 没有图形桌面 → 退回控制台
+        cfg = _ask_config_console(dict(cfg))
+    if not cfg:
+        sys.exit("首次设置已取消，未配置摄像头密码，退出")
+    try:
+        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+    except OSError as exc:
+        sys.exit("无法写入 %s: %s" % (CONFIG_FILE, exc))
+    print("首次设置已保存到 %s" % CONFIG_FILE, flush=True)
+    return cfg
+
+
+CFG = load_config()
 WEB_DIR = os.path.join(RES_DIR, "web")
 BOUNDARY = "tlframeboundary"
 

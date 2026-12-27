@@ -1,7 +1,7 @@
 # ipc48aw-live
 
 把 **TP-LINK TL-IPC48AW**（800 万像素 4K 云台摄像头）变成浏览器里的「直播台 + 云台遥控 + 抓帧」。
-一个 Python 单文件服务 + 一个单页前端，自带 Windows 免安装整合包。
+一个 Python 单文件服务 + 一个单页前端，自带 Windows 一键安装包与免安装整合包。
 
 > **非官方工具**：走的是摄像头的本地 RTSP 和本地 HTTP API（网页后台同一套 stok 会话），与 TP-LINK 官方无关；固件升级可能导致接口失效。仅用于你自己的设备。
 >
@@ -19,6 +19,7 @@
 - **读数**：分辨率、帧率、输出码率、帧龄、状态、云台角度、初始化位置
 - **防失控**：浏览器按住时每 300 ms 续一次 `move`；服务端 1.2 s 没收到续期自动 `stop`
 - **Windows 免安装包**：解压双击 `start.bat` 即用（内置 Python 3.12 + 依赖）
+- **Windows 一键安装包**：`ipc48aw-live-setup-win64.exe` 双击安装（可勾选创建开始菜单条目 / 桌面快捷方式）；首次运行没有密码会弹「首次设置」对话框填摄像头信息
 
 ## 快速开始
 
@@ -38,7 +39,19 @@ python3 server.py                      # → 浏览器打开 http://127.0.0.1:87
 - 启动后自动开浏览器：`python3 server.py --open`
 - Windows 上把 `python3` 换成 `py -3`；需要 **Python ≥ 3.12**
 
-### 2. Windows 免安装包
+### 2. Windows 一键安装包（推荐）
+
+`dist/ipc48aw-live-setup-win64.exe`（约 41 MB，由 `scripts/build_windows_installer.ps1` 用 Inno Setup 构建）：
+
+1. 双击 `ipc48aw-live-setup-win64.exe`（中文向导，不需要管理员）
+2. 选安装位置（默认 `%LOCALAPPDATA%\Programs\ipc48aw-live`）
+3. 「选择附加任务」里勾选要不要 **创建开始菜单条目** / **创建桌面快捷方式**（默认都勾）
+4. 完成页可勾「立即运行」；首次运行没有 `config.json`（或密码为空）会弹「首次设置」对话框，填 IP / 账号 / 设备密码，保存后启动
+5. 卸载：开始菜单里的「卸载 TL-IPC48AW 直播台」或 设置 → 应用（会一并删除 `config.json` / `presets.json`）
+
+窗口关闭即停服务，不常驻后台；任务栏图标需安装后右键快捷方式 →「固定到任务栏」（Windows 10+ 不允许安装包自动固定）。详见 `docs/windows.md` F 节。
+
+### 3. Windows 免安装包（zip）
 
 `dist/ipc48aw-live-win64.zip`（约 55 MB；随 Release 附件发布，**不含 config.json**，首次使用先复制 `config.example.json` 为 `config.json` 并填好）——自带 Python 3.12 embeddable 与全部依赖：
 
@@ -47,7 +60,7 @@ python3 server.py                      # → 浏览器打开 http://127.0.0.1:87
 3. 首次启动 Windows 防火墙弹窗 → 勾「专用网络」→ 允许
    - 注：带摄像头密码的私有包 `ipc48aw-live-win64-with-config.zip` 只在作者本机 `dist/`，**不要传公开 Release**
 
-文档：`docs/windows.md`（客户端用法 / 服务端在 Windows 上跑 / 免安装包 / 单文件 exe）。
+文档：`docs/windows.md`（客户端用法 / 服务端在 Windows 上跑 / 免安装包 / 单文件 exe / 一键安装包）。
 
 ### 前置条件
 
@@ -138,7 +151,12 @@ ipc48aw-live/
 │  ├─ HANDOFF-windows.md  给 Windows 上的 TeleAgent 的交接说明
 │  └─ screenshots/        页面截图 + 两张手机 App 云台截图（对照用）
 ├─ scripts/
-│  └─ build_windows_bundle.sh   重新打 Windows 免安装包（Linux 上跑）
+│  ├─ build_windows_bundle.sh   重新打 Windows 免安装包（Linux 上跑）
+│  └─ build_windows_installer.ps1  在 Windows 上打一键安装包（Inno Setup，产出 dist/ipc48aw-live-setup-win64.exe）
+├─ installer/
+│  ├─ ipc48aw-live.iss      Inno Setup 安装脚本（开始菜单/桌面快捷方式勾选项、卸载）
+│  ├─ ChineseSimplified.isl 安装向导中文语言文件（来自 Inno Setup 官方仓库）
+│  └─ start.bat            安装目录里的启动脚本
 └─ .github/workflows/build-windows.yml   在 windows-latest 上编单文件 exe
 ```
 
@@ -149,6 +167,8 @@ v0.2 计划拆成 `src/ipc48aw_live/{cli,config,camera_api,source,stream_server,
 - 依赖：`av`、`pillow`、`requests`、`cryptography`（其余 stdlib）
 - 测试（规划 v0.2）：`tp_encode` 向量（`Demo@2023` → `t7QgLnMwBTefbwK`）、presets 存取、`/api/ptz` 路由
 - Windows 免安装包重打：`bash scripts/build_windows_bundle.sh`（下载 python.org embeddable + pip 目标平台轮子 + zip）
+- Windows 一键安装包重打：`powershell -ExecutionPolicy Bypass -File scripts\build_windows_installer.ps1`（需 Inno Setup 6.5+ 和一个已解压的 win64 包的 `python\` 目录；脚本会把本机完整 Python 3.12 的 tkinter 注入内嵌 Python）
+- 首次运行向导：`server.py` 的 `load_config()` —— 没有 `config.json` 或 `password` 为空时弹 Tk 对话框（无 GUI 退回控制台；`IPC48AW_NO_PROMPT=1` 可禁用）
 - 单文件 exe：见 `.github/workflows/build-windows.yml`
 
 ## 许可与免责

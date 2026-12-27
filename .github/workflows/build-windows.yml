@@ -20,7 +20,12 @@ jobs:
       - name: Smoke test（起服务 + 取首页）
         shell: pwsh
         run: |
+          # 冒烟测试用假密码：避免首次运行的「首次设置」对话框（无密码时 server.py 会弹框等待输入）
           Copy-Item config.example.json dist\config.json
+          $cfg = Get-Content dist\config.json -Raw | ConvertFrom-Json
+          $cfg.password = 'ci-dummy'
+          $cfg | ConvertTo-Json | Set-Content dist\config.json -Encoding UTF8
+          $env:IPC48AW_NO_PROMPT = '1'
           $p = Start-Process -FilePath dist\ipc48aw-live.exe -PassThru -WindowStyle Hidden
           Start-Sleep -Seconds 6
           $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/ -TimeoutSec 10

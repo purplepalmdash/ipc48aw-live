@@ -139,4 +139,53 @@ Windows 上：
   ```
 - 跨设备访问（手机/另一台电脑开 `http://<这台 Windows 的 IP>:8765/`）：**未实测**。本机实测已有「公用」入站**阻止**规则，其他设备会被挡；需管理员权限执行上面的放行命令（本次验收会话非管理员，UAC 提权未通过，未能写入防火墙规则），再用第二台设备确认能看能控。
 
+---
+
+## F. Windows 一键安装包（setup.exe，普通用户推荐）
+
+`dist/ipc48aw-live-setup-win64.exe`（约 41 MB，Inno Setup 6 打包）把免安装包做成了标准 Windows 安装向导：
+
+1. 双击 `ipc48aw-live-setup-win64.exe`（中文向导，**不需要管理员权限**）
+2. 「选择目标位置」：默认 `%LOCALAPPDATA%\Programs\ipc48aw-live`（可改）
+3. 「选择附加任务」：两个勾选项（默认都勾上）——**创建开始菜单条目** / **创建桌面快捷方式**
+4. 「准备安装」→ 安装 → 完成页可勾「立即运行 TL-IPC48AW 直播台」
+5. 装完：开始菜单出现 `TL-IPC48AW 直播台` 文件夹（启动 + 卸载两个快捷方式）；桌面有快捷方式（若勾选）
+   - 快捷方式直接跑安装目录的 `start.bat`：开一个控制台窗口 + 自动开浏览器；**关掉控制台窗口即停止服务**（不常驻后台、无开机自启）
+6. 卸载：开始菜单里的「卸载 TL-IPC48AW 直播台」或 设置 → 应用；会一并删除 `config.json` / `presets.json`
+
+**首次运行（没有密码时）**
+
+- 安装包里**不带 `config.json`**（只有 `config.example.json` 模板）。首次双击快捷方式 / `start.bat` 时，若没有 `config.json` 或 `password` 为空，会弹出 **「TL-IPC48AW 直播台 · 首次设置」** 对话框：
+  - 摄像头 IP（默认取模板里的 `192.168.1.63`）
+  - 账号（默认 `admin`）
+  - 设备密码（掩码输入，可勾「显示密码」）
+  - 点「保存并启动」/ 回车：写入安装目录的 `config.json` → 继续启动服务并打开浏览器；点「取消」/ Esc：退出，不写配置
+- 对话框依赖内嵌 Python 的 tkinter（安装包已注入 tcl/tk）；**没有图形界面时**（例如无桌面的 Linux、管道里跑）自动退回控制台输入；设 `IPC48AW_NO_PROMPT=1` 可禁用询问（直接退出）。
+- 已经填过密码（`config.json` 有 `password`）时不会再弹。
+
+**任务栏快捷方式说明**：Windows 10/11 起系统不允许安装程序自动把图标固定到任务栏（没有受支持的接口），所以安装向导只提供「开始菜单」「桌面」两个勾选项；想要任务栏图标的话，安装后右键快捷方式 →「固定到任务栏」。
+
+**重新打安装包（Windows 上）**
+
+```powershell
+# 需要：Inno Setup 6.5+（ISCC.exe）、一个已装好依赖的 win64 包 python 目录、带 tkinter 的完整 Python 3.12
+powershell -ExecutionPolicy Bypass -File scripts\build_windows_installer.ps1
+# 可选参数：-PythonDir C:\ipc48aw-live\python  -TkSource <完整 Python 目录>  -Iscc <ISCC.exe 路径>
+# 产出：dist\ipc48aw-live-setup-win64.exe
+```
+
+安装脚本在 `installer/ipc48aw-live.iss`（中文语言文件 `installer/ChineseSimplified.isl`、启动脚本 `installer/start.bat`）。
+
+**验收（2026-12-27，Windows 11）**
+
+| 验收项 | 结果 |
+|---|---|
+| 向导页面中文正常；默认目录 `%LOCALAPPDATA%\Programs\ipc48aw-live`；任务页两个勾选项默认勾选 | 通过 |
+| 静默安装（`/VERYSILENT`）退出码 0，约 7 s；开始菜单出现 `TL-IPC48AW 直播台` 文件夹（启动 + 卸载），桌面快捷方式指向安装目录 `start.bat`，注册表卸载项正确 | 通过 |
+| 无 `config.json` 首次运行：弹出「首次设置」对话框；粘贴密码 + 回车后 `config.json` 写对（含模板里的 `init_position`），服务子码流 640×360、14.5 fps live；Esc 取消不写配置 | 通过 |
+| 已有 `config.json`（带密码）启动：不弹框，直接直播 | 通过 |
+| 卸载（`unins000.exe /VERYSILENT`）退出码 0：安装目录、开始菜单文件夹、桌面快捷方式、注册表项、`config.json` 全部清理干净 | 通过 |
+
+> 说明：安装包不含任何摄像头密码（已确认 setup exe 内无密码字节、无 `config.json`）。安装包未做代码签名，从网络下载后若出现 SmartScreen 提示属正常，点「仍要运行」即可。
+
 > AI生成

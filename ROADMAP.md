@@ -49,6 +49,8 @@
 - [x] `dist/ipc48aw-live-win64.zip` 免安装整合包：内置 Python 3.12 embeddable + 依赖（av/pillow/requests/cryptography）+ `start.bat`（约 55 MB）
 - [x] `.github/workflows/build-windows.yml`：在 windows-latest runner 用 PyInstaller 出单文件 `ipc48aw-live.exe`（workflow_dispatch / tag 触发）
 - [x] 在真实 Windows 机器上验收免安装包（2026-12-27，Windows 11：双击 `start.bat` → 中文正常 → 自动开浏览器 → 640×360 直播 / 云台 / 预置点 / 4K 抓帧 / 主码流预览全部通过；记录见 `docs/windows.md` E 节。防火墙放行需管理员手动执行，公用网络下跨设备访问未实测）
+- [x] Windows 一键安装包（Inno Setup）：`dist/ipc48aw-live-setup-win64.exe`（约 41 MB），中文向导，可勾选创建开始菜单条目 / 桌面快捷方式（默认勾），卸载清理 `config.json`；2026-12-27 真机验收（`docs/windows.md` F 节）
+- [x] 首次运行没有密码时弹「首次设置」对话框（Tk）：填摄像头 IP / 账号 / 设备密码并写回 `config.json`；无 GUI 退回控制台输入，`IPC48AW_NO_PROMPT=1` 可禁用；取消不写配置
 
 ## v0.3 WebRTC 直通（重点计划，尚未实现）
 
