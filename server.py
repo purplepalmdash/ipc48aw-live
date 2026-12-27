@@ -17,6 +17,8 @@ import getpass
 import io
 import json
 import os
+import queue
+import re
 import socket
 import sys
 import threading
@@ -49,6 +51,7 @@ except ImportError as exc:  # pragma: no cover
 
 CONFIG_FILE = os.path.join(BASE, "config.json")
 EXAMPLE_FILE = os.path.join(BASE, "config.example.json")
+_TK_KEEPALIVE = []  # 首次设置对话框的 Tk 根对象（避免它在别的线程被 GC 回收，见 _ask_config_dialog）
 
 
 def _base_config():
@@ -80,7 +83,8 @@ def _ask_config_console(cfg):
 
 
 def _ask_config_dialog(cfg):
-    """首次运行且没有密码时弹出 Tk 对话框收集摄像头信息；返回新配置，用户取消返回 None。"""
+    """首次运行且没有密码时弹出 Tk 对话框收集摄像头信息；返回新配置，用户取消返回 None。
+    「测试连接」只做探测（probe_camera），不写 config.json；探测在后台线程跑，结果排回主线程显示。"""
     import tkinter as tk
 
     root = tk.Tk()
@@ -114,8 +118,12 @@ def _ask_config_dialog(cfg):
         row=5, column=0, columnspan=2, sticky="w", pady=(0, 6))
     err = tk.Label(frm, text="", anchor="w", fg="#b00000")
     err.grid(row=6, column=0, columnspan=2, sticky="w")
+    testmsg = tk.Label(frm, text="", anchor="w", justify="left", wraplength=340, fg="#666666")
+    testmsg.grid(row=7, column=0, columnspan=2, sticky="w")
 
     result = {}
+    test_q = queue.Queue()
+    test_btn = None  # 在下面按钮区创建
 
     def on_ok(*_):
         ip, user, pw = v_ip.get().strip(), v_user.get().strip(), v_pw.get()
@@ -134,10 +142,50 @@ def _ask_config_dialog(cfg):
     def on_cancel(*_):
         root.destroy()
 
+    def poll_test():
+        """主线程轮询后台探测结果（不在子线程里碰 Tk）。"""
+        try:
+            ok, msg = test_q.get_nowait()
+        except queue.Empty:
+            if root.winfo_exists():
+                root.after(100, poll_test)
+            return
+        if not root.winfo_exists():
+            return
+        test_btn.config(text="测试连接", state="normal")
+        testmsg.config(text=msg, fg="#1a7f37" if ok else "#b00000")
+
+    def on_test():
+        ip, user, pw = v_ip.get().strip(), v_user.get().strip(), v_pw.get()
+        if not ip:
+            err.config(text="请填写摄像头 IP")
+            entries["ip"].focus_set()
+            return
+        if not pw:
+            err.config(text="请填写设备密码")
+            entries["password"].focus_set()
+            return
+        err.config(text="")
+        test_btn.config(text="测试中…", state="disabled")
+        testmsg.config(text="正在测试连接（TCP 554/80 → HTTP 登录 → RTSP DESCRIBE，每步最多 3 秒）…",
+                       fg="#666666")
+
+        def work():
+            try:
+                res = probe_camera(ip, user, pw)
+            except Exception as exc:  # 探测内部异常也回显到对话框
+                res = (False, "测试出错：%s" % _short(exc))
+            test_q.put(res)
+
+        threading.Thread(target=work, name="probe-camera", daemon=True).start()
+        root.after(100, poll_test)
+
     btns = tk.Frame(frm)
-    btns.grid(row=7, column=0, columnspan=2, sticky="e", pady=(8, 0))
+    btns.grid(row=8, column=0, columnspan=2, sticky="e", pady=(8, 0))
     tk.Button(btns, text="取消", width=8, command=on_cancel).pack(side="right", padx=(6, 0))
     tk.Button(btns, text="保存并启动", width=12, command=on_ok).pack(side="right")
+    test_btn = tk.Button(btns, text="测试连接", width=10, command=on_test)
+    test_btn.pack(side="right", padx=(0, 6))
 
     root.bind("<Return>", on_ok)
     root.bind("<Escape>", on_cancel)
@@ -149,6 +197,9 @@ def _ask_config_dialog(cfg):
     root.attributes("-topmost", True)
     root.after(200, lambda: root.attributes("-topmost", False))
     root.mainloop()
+    # 防「Tcl_AsyncDelete: async handler deleted by the wrong thread」：Tk 对象若被 Python 的 GC
+    # 在其他工作线程里回收会让进程 abort。首次设置只弹一次，让 root 留到进程退出（主线程）再释放。
+    _TK_KEEPALIVE.append(root)
     return result or None
 
 
@@ -174,7 +225,7 @@ def load_config():
     return cfg
 
 
-CFG = load_config()
+CFG = None  # 延迟到模块底部（probe_camera / _short / _tp_encode 等定义之后）再加载，见下方 load_config()
 WEB_DIR = os.path.join(RES_DIR, "web")
 BOUNDARY = "tlframeboundary"
 
@@ -190,7 +241,10 @@ def rtsp_url(path):
 
 
 def _short(exc):
-    return ("%s: %s" % (type(exc).__name__, exc))[:200]
+    msg = "%s: %s" % (type(exc).__name__, exc)
+    # 异常信息里可能带 rtsp://user:password@host/...，返回给页面 / 写日志前把密码打码
+    msg = re.sub(r"(rtsp://[^:/@\s]+:)[^@\s]+@", r"\1***@", msg)
+    return msg[:200]
 
 
 class Source:
@@ -349,6 +403,97 @@ def _rsa_pubkey_from_der(der):
     return rsa.RSAPublicNumbers(65537, n).public_key()
 
 
+def _rtsp_describe(ip, user, password, path="/stream2", timeout=3.0):
+    """裸 socket 发一次 RTSP DESCRIBE 探测能否看流（只发 DESCRIBE，不建会话）。
+    返回 (status, detail)：status 为整数状态码（200/401/…），连不上或超时为 None。"""
+    uri = "rtsp://%s:554%s" % (ip, path)
+
+    def ask(auth=None):
+        s = socket.create_connection((ip, 554), timeout=timeout)
+        s.settimeout(timeout)
+        try:
+            req = ("DESCRIBE %s RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n"
+                   "User-Agent: ipc48aw-live\r\n" % uri)
+            if auth:
+                req += "Authorization: %s\r\n" % auth
+            s.sendall((req + "\r\n").encode("ascii", "replace"))
+            data = b""
+            while b"\r\n\r\n" not in data and len(data) < 65536:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            return data.decode("latin1", "replace")
+        finally:
+            s.close()
+
+    def code_of(head):
+        parts = head.split(" ", 2)
+        if head.startswith("RTSP/") and len(parts) > 1 and parts[1].isdigit():
+            return int(parts[1])
+        return None
+
+    try:
+        status = code_of(ask())
+        if status == 401:
+            # 该机型同时宣告 Basic + Digest，实测接受 Basic（文档 docs/camera-api.md 写明两种都有）
+            token = base64.b64encode(("%s:%s" % (user, password)).encode("utf-8")).decode("ascii")
+            status = code_of(ask("Basic " + token))
+        return status, ""
+    except (socket.timeout, OSError) as exc:
+        return None, _short(exc)
+
+
+def probe_camera(ip, user, password, timeout=3.0):
+    """首次设置「测试连接」：TCP 554/80 → HTTP 登录（只试一次）→ RTSP DESCRIBE stream2。
+    不读不写全局 CFG，不复用 CAM 的 stok 缓存，不写 config.json。返回 (ok, message)。"""
+    ip = str(ip or "").strip()
+    user = str(user or "").strip() or "admin"
+    if not ip:
+        return False, "请先填写摄像头 IP"
+    # 1) 端口：554（RTSP）和 80（HTTP 云台 API）哪个连不上就报哪个
+    for port, label in ((554, "RTSP"), (80, "HTTP")):
+        try:
+            with socket.create_connection((ip, port), timeout=timeout):
+                pass
+        except OSError:
+            return False, "连不上 %s:%d（%s）— 检查 IP / 同网段 / 防火墙" % (ip, port, label)
+    # 2) HTTP 登录：只试一次，绝不重试（设备约 10 次错误会临时锁定）
+    try:
+        sess = requests.Session()
+        sess.trust_env = False  # 本地设备直连，别走系统代理
+        base = "http://%s" % ip
+        r = sess.post(base + "/", timeout=timeout, json={
+            "method": "get", "user_management": {"name": ["get_encrypt_info"]}})
+        d = (r.json() or {}).get("data") or {}
+        pub = _rsa_pubkey_from_der(base64.b64decode(unquote(d["key"])))
+        plain = (_tp_encode(password) + ":" + d["nonce"]).encode()
+        enc = quote(base64.b64encode(pub.encrypt(plain, padding.PKCS1v15())).decode(), safe="")
+        r = sess.post(base + "/", timeout=timeout, json={
+            "method": "do", "login": {"username": user, "password": enc, "encrypt_type": "2"}})
+        j = r.json() if r.content else {}
+    except Exception as exc:
+        return False, "HTTP 登录请求失败：%s" % _short(exc)
+    if "stok" not in j:
+        err = j.get("error_code")
+        left = (j.get("data") or {}).get("time")   # 设备返回的剩余可试次数
+        if err == -40401:
+            msg = "登录失败（-40401）：设备密码不对"
+            if isinstance(left, int):
+                msg += "（剩余 %d 次）" % left
+            return False, msg
+        return False, "HTTP 登录失败（error_code=%s）" % err
+    # 3) RTSP DESCRIBE stream2（同一账号密码）
+    status, detail = _rtsp_describe(ip, user, password, "/stream2", timeout)
+    if status == 200:
+        return True, "连接成功：HTTP 登录 OK，RTSP stream2 200"
+    if status == 401:
+        return False, "RTSP 401 — 密码或 RTSP 权限异常"
+    if status is None:
+        return False, "RTSP DESCRIBE 失败：%s" % detail
+    return False, "RTSP 返回 %s — 检查摄像头 RTSP 是否开启 / 路径是否为 stream2" % status
+
+
 class CameraAPI:
     """摄像头本地 HTTP API：登录拿 stok，然后发 ptz 指令 / 查云台角度。"""
 
@@ -435,6 +580,10 @@ class CameraAPI:
             self._st_cache_at = now
         return st
 
+
+# 首次运行会弹「首次设置」对话框，其「测试连接」回调要用到下面才定义的 probe_camera / _short，
+# 所以 CFG 必须在这些函数都定义完之后再加载。
+CFG = load_config()
 
 CAM = CameraAPI(CFG["ip"], CFG["user"], CFG["password"])
 
