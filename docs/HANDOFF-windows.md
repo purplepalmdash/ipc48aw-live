@@ -1,5 +1,7 @@
 # 交接：Windows 端验收（给 Windows 上的 TeleAgent）
 
+> **状态（2026-12-27）**：首次 Windows 验收已完成（结果见 `docs/windows.md` E / F 节）。下一份待办见 `docs/TODO-v0.1.1-windows.md`（v0.1.1 Release + 首次设置「测试连接」）。
+
 ## 背景一句话
 
 「TL-IPC48AW 直播台」在 Linux 上已经跑通：RTSP→MJPEG 直播 + 网页云台（圆盘/转速/复位/预置点）+ 4K 抓帧 + 初始化位置。
