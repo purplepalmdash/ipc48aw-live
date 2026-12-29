@@ -3,7 +3,7 @@ config.json
 presets.json
 
 # 本地临时文件
-.temp/
+.temp
 .venv/
 __pycache__/
 *.pyc
