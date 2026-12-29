@@ -115,6 +115,15 @@
 - [ ] 移动侦测/人形事件（探索 `track3` / 本地 API 的 smart 通道）
 - [ ] 模型接入：抽帧 → 视觉模型 → 指令 → `/api/ptz`
 
+## 已排除方向（有结论，不再投入）
+
+- **双向语音对讲（浏览器 → 摄像头喇叭）：本地不可行**（2026-12-29 结论）
+  - 摄像头硬件有扬声器 + 麦克风（`module_spec.audio = ["speaker","microphone"]`），App 里「语音 / 电话」能用。
+  - 但它的语音通道走 **TP-LINK 云端 / P2P 中继**：摄像头 `cloud_config.bind` 显示已绑定 TP-LINK ID；本地 80 / 2020 端口上没有对讲流。
+  - 证据：① 173 上 ARP 重定向抓包（手机 192.168.1.35 等 12 台主机的「摄像头」ARP 指向 173 + 转发）两轮 → 来自手机的包为 **0**；② RTSP SDP 无 backchannel（只有 mic 音轨 + track3 TP-LINK）；③ stok API 无 talk/voice/audio 控制模块（`audio`/`voice`/`talk`/`speaker`/`audio_config` 均 -40101，`audio_capability` 为空）；④ Web 后台无音频页面。
+  - 保留能力：**摄像头声音 → 浏览器（单向听）** 已实现（`/ws/audio`，AAC 16k → 16k s16le PCM → WebAudio）。
+  - 如仍要双向：只能逆 TP-LINK 云/P2P 协议（不做），或换支持 ONVIF Audio Backchannel 的机型（TL-IPC48AW 无 ONVIF）。
+
 ## 暂不做（Non-goals）
 - 破解/绕过摄像头认证、云端账号绑定
 - 支持非 TP-LINK 家用摄像头（本项目只针对 TL-IPC48AW 实测的接口）

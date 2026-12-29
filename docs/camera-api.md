@@ -117,3 +117,22 @@ angle_y =  37.54 +  52.37 × position_tilt
 - 本文档的 `ptz` 模块名、`continuous_move`、`absolute_move` 字段（`velocity_pan` / `position_pan` 等）为本机实测得出。
 
 > AI生成
+
+## 3. 语音
+
+### 3.1 摄像头 → 客户端（可听）
+
+- RTSP SDP：`m=audio 0 RTP/AVP 104` + `a=rtpmap:104 mpeg4-generic/16000/1` → AAC-LC 16 kHz 单声道（stream1 / stream2 都有）。
+- 服务端用 PyAV `AudioResampler(s16, mono, 16000)` 解成 s16le PCM，经 `/ws/audio` 推给浏览器。
+- SDP 里**没有 backchannel / speaker 轨**（只有麦克风音轨 + `track3 application/TP-LINK`）。
+
+### 3.2 客户端 → 摄像头喇叭（对讲）：本地不可行（2026-12-29 结论）
+
+- 硬件层面支持：`module_spec` 的 `"audio": ["speaker", "microphone"]`，手机 App 里有「语音 / 电话」。
+- 本地接口找不到放音通道：
+  - stok API：`audio` / `voice` / `talk` / `speaker` / `audio_config` 等模块名都返回 `-40101`；`audio_capability.capability` 是空对象。
+  - 摄像头 Web 后台（`/web-static` 下 js/str）里搜不到 audio 相关字样，也没有音频页面。
+  - RTSP 无 backchannel。
+- 抓包验证（173 上 ARP 重定向）：把手机（192.168.1.35）等 12 台主机的「192.168.1.63」ARP 指向 173 并手动转发，两轮共 ~8 分钟窗口内**来自手机的包 = 0**（只看到 192.168.1.172 的 VM 在调 HTTP API）。
+- 摄像头自己的 `cloud_config.bind` 显示**已绑定 TP-LINK ID**（账号信息略）→ 推断 App 的「语音」走 TP-LINK 云端 / P2P 中继，不经过本地 80 / 2020。
+- 结论：本项目只提供「摄像头声音 → 浏览器」单向听；实时对讲不再尝试（只能逆云端/P2P，或换支持 ONVIF Audio Backchannel 的机型）。
