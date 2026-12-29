@@ -69,6 +69,7 @@ button{
 button:hover{border-color:var(--dim)}
 button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 .switch button.on{border-color:var(--amber);box-shadow:inset 3px 0 0 var(--amber)}
+#audio-btn.on{border-color:var(--amber);color:var(--amber)}
 /* ---- 云台：仿 App 圆盘 + 复位 + 转速 + 预置点 ---- */
 .ptzrow{display:grid;grid-template-columns:64px 1fr 54px;gap:6px;align-items:center}
 .ptzbtn{display:flex;flex-direction:column;align-items:center;gap:5px;border:0;padding:4px 0;color:var(--dim);font-size:11px;text-align:center}
@@ -213,10 +214,11 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
       <button type="button" data-src="main">主码流 · 1600 宽</button>
     </div>
 
-    <h2>抓帧</h2>
+    <h2>抓帧 / 声音</h2>
     <div class="btns">
       <button type="button" id="shot-sub">拍一张（子码流）</button>
       <button type="button" id="shot-main">拍 4K 原图</button>
+      <button type="button" id="audio-btn" title="听摄像头麦克风（单向，摄像头→浏览器）">声音：关</button>
     </div>
 
     <p class="hint">按住圆盘上的方向按钮（或键盘 ← ↑ ↓ →）转云台，松手即停；中间圆钮是停。双击画面全屏。</p>
@@ -427,6 +429,59 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
   zdots.addEventListener('pointermove', function (e) { if (zdrag) zoomFromEvent(e); });
   zdots.addEventListener('pointerup', function () { zdrag = false; });
   zdots.addEventListener('pointercancel', function () { zdrag = false; });
+
+  // ---- 声音：/ws/audio 收 16k 单声道 s16le PCM，WebAudio 按时间轴排队播放（点按钮=用户手势，才允许出声） ----
+  var audio = { ctx: null, ws: null, on: false, nextTime: 0 };
+  var audioBtn = document.getElementById('audio-btn');
+
+  function audioPlay(ev) {
+    if (!audio.ctx) return;
+    var i16 = new Int16Array(ev.data);
+    if (!i16.length) return;
+    var buf = audio.ctx.createBuffer(1, i16.length, 16000);
+    var ch = buf.getChannelData(0);
+    for (var i = 0; i < i16.length; i++) ch[i] = i16[i] / 32768;
+    var now = audio.ctx.currentTime;
+    if (audio.nextTime < now + 0.03) audio.nextTime = now + 0.06;   // 欠载/首次：稍微攒一点再播
+    var srcNode = audio.ctx.createBufferSource();
+    srcNode.buffer = buf;
+    srcNode.connect(audio.ctx.destination);
+    srcNode.start(audio.nextTime);
+    audio.nextTime += i16.length / 16000;
+  }
+
+  function audioConnect() {
+    var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    var ws = new WebSocket(proto + location.host + '/ws/audio?src=sub&t=' + Date.now());
+    ws.binaryType = 'arraybuffer';
+    audio.ws = ws;
+    ws.onmessage = audioPlay;
+    ws.onclose = function () {
+      if (audio.on) setTimeout(function () { if (audio.on) audioConnect(); }, 1000);
+    };
+    ws.onerror = function () {};
+  }
+
+  function audioStop() {
+    audio.on = false;
+    if (audio.ws) { try { audio.ws.close(); } catch (e) {} audio.ws = null; }
+    if (audio.ctx) { try { audio.ctx.close(); } catch (e) {} audio.ctx = null; }
+    audioBtn.textContent = '声音：关';
+    audioBtn.classList.remove('on');
+  }
+
+  audioBtn.addEventListener('click', function () {
+    if (audio.on) { audioStop(); return; }
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) { audioBtn.textContent = '浏览器不支持音频'; return; }
+    audio.ctx = new Ctx();
+    if (audio.ctx.state === 'suspended') audio.ctx.resume();
+    audio.nextTime = 0;
+    audio.on = true;
+    audioConnect();
+    audioBtn.textContent = '声音：开';
+    audioBtn.classList.add('on');
+  });
 
   setInterval(function () {
     var d = new Date(), p = function (n) { return String(n).padStart(2, '0'); };

@@ -16,6 +16,7 @@
 - **预置点**：保存当前位置 / 查看已存位置 / 去这里 / 删除（最多 8 个）
 - **抓帧**：子码流拍一张 / 4K 原图（3840×2160 JPEG）
 - **数字变焦条**：画面上沿 1x–5x 点状条（只是画面放大，本机型没有光学变焦马达）
+- **声音（单向）**：点「声音：开」听摄像头麦克风——RTSP 音轨（AAC 16k 单声道）在服务端解成 16 kHz s16le PCM，经 WebSocket `/ws/audio` 推给浏览器，WebAudio 排队播放；再点一次关
 - **读数**：分辨率、帧率、输出码率、帧龄、状态、云台角度、初始化位置
 - **防失控**：浏览器按住时每 300 ms 续一次 `move`；服务端 1.2 s 没收到续期自动 `stop`
 - **Windows 免安装包**：解压双击 `start.bat` 即用（内置 Python 3.12 + 依赖）
@@ -115,6 +116,7 @@ position_tilt = (angle_y -  37.54) /  52.37
 | `/api/status` | GET | 码流状态（宽高/fps/码率/帧龄/state）+ `ptz` 角度 + `init_position` |
 | `/api/ptz` | POST | `{"cmd":"move","x":-1..1,"y":-1..1}` / `stop` / `reset` / `preset_save` / `preset_goto`（`id`）/ `preset_delete`（`id`） |
 | `/api/presets` | GET | 预置点列表（名字存本地 `presets.json`） |
+| `/ws/audio?src=sub` | WebSocket | 16 kHz 单声道 s16le PCM 流（摄像头麦克风，来自同一条 RTSP 连接） |
 
 摄像头本地 API（登录、云台、预置点）的逆向笔记：`docs/camera-api.md`。
 
@@ -122,6 +124,7 @@ position_tilt = (angle_y -  37.54) /  52.37
 
 - **一条流**：`Source` 线程拉 RTSP，只存最新一帧的 JPEG（`Condition` 通知）→ 每个 HTTP 客户端各自读最新帧推 MJPEG。
 - **有人看才干活**：子码流和主码流都按需抓帧——没人看时线程待机（不连 RTSP、不解码也不编码，CPU ≈ 0）；有人打开页面才拉起（首帧 2–4 s）；子码流 6 s、主码流预览 20 s 无客户端自动停。
+- **声音**：同一路 RTSP 的 audio 轨（AAC 16k）也解出来给 `/ws/audio`，不额外占摄像头 RTSP 连接；没人听就不解。
 - **云台**：`CameraAPI` 用 stok 会话直连摄像头 HTTP API；登录明文是 `tp_encode(password) + ":" + nonce` 后 RSA-1024。看门狗线程在 1.2 s 内没收到 `move` 续期就发 `stop`。
 - **预置点**：摄像头没有列举接口，所以名字记在本地 `presets.json`。
 
@@ -131,6 +134,7 @@ position_tilt = (angle_y -  37.54) /  52.37
 - 本机型**没有光学变焦**（`position_zoom_range` 是 0..0），1x–5x 只是前端放大
 - 预置点如果是在手机 App 里存的，网页列表看不到（id 1–8 仍可跳转）
 - **没有鉴权**，默认给本机/可信局域网用；要上公网等 v0.4（HTTPS + 登录）
+- **声音只能单向**（摄像头→浏览器）：摄像头喇叭的实时对讲通道没打通（本地 API 里没找到接口）
 - 只适配 TL-IPC48AW-PLUS（固件 1.0.4 Build 260923）；其它型号的 API 未验证
 - Windows 免安装包已在 Windows 11 真机验收通过（记录见 `docs/windows.md` E 节；公用网络下局域网访问需手动放行 TCP 8765）
 

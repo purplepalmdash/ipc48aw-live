@@ -14,7 +14,9 @@
 import argparse
 import base64
 import getpass
+import hashlib
 import io
+import struct
 import json
 import os
 import queue
@@ -277,6 +279,7 @@ class Source:
         self.state = "idle"          # idle / starting / live / reconnect
         self.error = ""
         self.last_client = 0.0
+        self.audio_subs = []      # /ws/audio 的订阅队列（每个队列放 16k s16le 单声道 PCM）
         self._thread = None
         self._lock = threading.Lock()
 
@@ -291,6 +294,21 @@ class Source:
 
     def touch(self):
         self.last_client = time.time()
+
+    def _wanted(self):
+        """有人看视频（最近 touch）或有音频订阅者，就值得连 RTSP。"""
+        return bool(self.audio_subs) or time.time() - self.last_client <= 2.0
+
+    def subscribe_audio(self):
+        q = queue.Queue(maxsize=16)
+        self.audio_subs.append(q)
+        return q
+
+    def unsubscribe_audio(self, q):
+        try:
+            self.audio_subs.remove(q)
+        except ValueError:
+            pass
 
     def _set_state(self, state, error=""):
         self.state = state
@@ -314,7 +332,7 @@ class Source:
         while True:
             # 没人看时待机：不连 RTSP、不解码也不编码（CPU→0）；有客户端 touch 后 0.25 s 内醒来
             self._set_state("idle")
-            while time.time() - self.last_client > 2.0:
+            while not self._wanted():
                 time.sleep(0.25)
             try:
                 self._set_state("starting")
@@ -331,10 +349,31 @@ class Source:
             frames = 0
             nbytes = 0
             t_meas = time.time()
+            resampler = None
             try:
                 self._set_state("live")
-                for frame in container.decode(video=0):
-                    img = frame.to_image()
+                stop = False
+                for packet in container.demux(video=0, audio=0):
+                    if packet.stream.type == "audio":
+                        # 摄像头麦克风（AAC 16k 单声道）→ 重采样 s16le 单声道 16k → 推给 /ws/audio 订阅者
+                        if not self.audio_subs:
+                            continue
+                        try:
+                            if resampler is None:
+                                resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+                            for af in packet.decode():
+                                for pf in resampler.resample(af):
+                                    pcm = pf.to_ndarray().tobytes()
+                                    for q in list(self.audio_subs):
+                                        try:
+                                            q.put_nowait(pcm)
+                                        except queue.Full:
+                                            pass   # 订阅者慢就丢这块，别堵解码线程
+                        except Exception:
+                            pass
+                        continue
+                    for frame in packet.decode():
+                        img = frame.to_image()
                     if self.max_width and img.width > self.max_width:
                         h = round(img.height * self.max_width / img.width)
                         img = img.resize((self.max_width, h), Image.BILINEAR)
@@ -359,11 +398,14 @@ class Source:
                         self.width, self.height = img.size
                         self.cond.notify_all()
 
-                    if now - self.last_client > self.idle_timeout:  # 观众都走了：停线程回到待机
+                    if not self.audio_subs and now - self.last_client > self.idle_timeout:  # 观众都走了：回到待机
                         self.fps = 0.0
                         self.kbps = 0
                         self.ts = 0.0          # 让 /api/status 的帧龄显示为 “—”，别留个越来越大的旧值
                         self._set_state("idle")
+                        stop = True
+                        break
+                    if stop:
                         break
             except Exception as exc:
                 self._set_state("reconnect", _short(exc))
@@ -688,6 +730,8 @@ class Handler(BaseHTTPRequestHandler):
             self._snapshot(src)
         elif url.path == "/api/status":
             self._status()
+        elif url.path == "/ws/audio":
+            self._ws_audio(src or SOURCES["sub"])
         elif url.path == "/api/presets":
             pres = load_presets()
             self._json({"presets": [{"id": int(k), "name": v.get("name", "")}
@@ -756,6 +800,43 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": _short(exc)})
         code = res.get("error_code", -1) if isinstance(res, dict) else -1
         self._json({"ok": code == 0, "error_code": code})
+
+    # ---- 声音：WebSocket 推 16k 单声道 s16le PCM（摄像头麦克风，来自同一条 RTSP 连接的音轨） ----
+    _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+    def _ws_audio(self, src):
+        key = self.headers.get("Sec-WebSocket-Key")
+        if not key or "websocket" not in (self.headers.get("Upgrade") or "").lower():
+            return self._send_bytes(400, "text/plain; charset=utf-8", b"websocket only\n")
+        accept = base64.b64encode(hashlib.sha1((key + self._WS_GUID).encode()).digest()).decode()
+        self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\n"
+                          "Upgrade: websocket\r\n"
+                          "Connection: Upgrade\r\n"
+                          "Sec-WebSocket-Accept: %s\r\n\r\n" % accept).encode())
+        self.wfile.flush()
+        self.close_connection = True
+        src.ensure_started()
+        src.touch()
+        q = src.subscribe_audio()
+        try:
+            while True:
+                try:
+                    pcm = q.get(timeout=1.0)
+                except queue.Empty:
+                    continue
+                n = len(pcm)
+                if n < 126:
+                    head = bytes([0x82, n])
+                elif n < 65536:
+                    head = bytes([0x82, 126]) + struct.pack(">H", n)
+                else:
+                    head = bytes([0x82, 127]) + struct.pack(">Q", n)
+                self.wfile.write(head + pcm)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            src.unsubscribe_audio(q)
 
     # ---- MJPEG 推流 -----------------------------------------------------
     def _stream_mjpeg(self, src):
